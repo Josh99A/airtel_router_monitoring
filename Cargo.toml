@@ -1,0 +1,28 @@
+[package]
+name = "airtel-wifi-manager"
+version = "0.1.0"
+edition = "2021"
+description = "Local Wi-Fi business manager and read-only ZLT X17U router sync dashboard"
+
+[dependencies]
+axum = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+redb = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "http2", "charset"] }
+sha2 = "0.10"
+md-5 = "0.10"
+hex = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+dotenvy = "0.15"
+futures-util = { version = "0.3", default-features = false }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

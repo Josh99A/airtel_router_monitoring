@@ -1,0 +1,817 @@
+use crate::audit::compute_whitelist_audit;
+use crate::auth::{
+    require_auth_middleware, session_clear_cookie_header, session_set_cookie_header, AuthManager,
+};
+use crate::db::Store;
+use crate::models::{
+    normalize_mac, BandwidthLog, BusinessSettings, Customer, CustomerType, Expense, RouterSnapshot,
+    Sale, WhitelistAudit,
+};
+use crate::router_zlt::{RouterConfig, ZltClient};
+use axum::{
+    extract::{Path, State},
+    http::{header, HeaderMap, StatusCode},
+    middleware,
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        Html, IntoResponse, Response,
+    },
+    routing::{delete, get, post, put},
+    Json, Router,
+};
+use chrono::{Datelike, Duration, Local, Utc};
+use futures_util::stream::{self, Stream};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration as StdDuration;
+use tokio::sync::{broadcast, Mutex};
+use uuid::Uuid;
+
+const INDEX_HTML: &str = include_str!("ui/index.html");
+
+#[derive(Clone)]
+pub struct AppState {
+    pub store: Store,
+    pub router_cfg: RouterConfig,
+    pub auth: AuthManager,
+    pub sync_lock: Arc<Mutex<()>>,
+    pub events_tx: broadcast::Sender<String>,
+    pub auto_sync_secs: Arc<AtomicU64>,
+}
+
+impl AppState {
+    pub fn notify(&self, kind: &str) {
+        let _ = self.events_tx.send(kind.to_string());
+    }
+}
+
+pub fn build_router(state: AppState) -> Router {
+    let auth_state = state.auth.clone();
+    Router::new()
+        .route("/", get(serve_index))
+        .route("/api/auth/status", get(auth_status))
+        .route("/api/auth/login", post(auth_login))
+        .route("/api/auth/logout", post(auth_logout))
+        .route("/api/events", get(sse_events))
+        .route("/api/dashboard", get(get_dashboard))
+        .route("/api/customers", get(list_customers).post(create_customer))
+        .route(
+            "/api/customers/:id",
+            put(update_customer).delete(delete_customer),
+        )
+        .route("/api/sales", get(list_sales).post(record_sale))
+        .route("/api/expenses", get(list_expenses).post(create_expense))
+        .route("/api/expenses/:id", delete(delete_expense))
+        .route(
+            "/api/bandwidth",
+            get(list_bandwidth).post(create_bandwidth_log),
+        )
+        .route("/api/settings", get(get_settings).put(update_settings))
+        .route("/api/router/sync", post(trigger_router_sync))
+        .route("/api/router/auto-sync", put(set_auto_sync))
+        .route("/api/export/json", get(export_json))
+        .route("/api/export/sales.csv", get(export_sales_csv))
+        .layer(middleware::from_fn_with_state(
+            auth_state,
+            require_auth_middleware,
+        ))
+        .with_state(state)
+}
+
+async fn serve_index() -> Html<&'static str> {
+    Html(INDEX_HTML)
+}
+
+/* ---------- Auth Endpoints ---------- */
+
+async fn auth_status(State(state): State<AppState>, headers: HeaderMap) -> Json<serde_json::Value> {
+    let authenticated = state.auth.is_request_authenticated(&headers).await;
+    Json(serde_json::json!({
+        "auth_enabled": state.auth.is_enabled(),
+        "authenticated": authenticated,
+        "lan_exposed": state.auth.lan_exposed
+    }))
+}
+
+#[derive(Deserialize)]
+struct LoginReq {
+    password: String,
+}
+
+async fn auth_login(State(state): State<AppState>, Json(req): Json<LoginReq>) -> Response {
+    match state.auth.verify_and_create_session(&req.password).await {
+        Ok(token) => {
+            if token.is_empty() {
+                Json(serde_json::json!({ "ok": true })).into_response()
+            } else {
+                (
+                    [(header::SET_COOKIE, session_set_cookie_header(&token))],
+                    Json(serde_json::json!({ "ok": true })),
+                )
+                    .into_response()
+            }
+        }
+        Err((status, msg)) => (status, Json(serde_json::json!({ "error": msg }))).into_response(),
+    }
+}
+
+async fn auth_logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    state.auth.revoke_from_headers(&headers).await;
+    (
+        [(header::SET_COOKIE, session_clear_cookie_header())],
+        Json(serde_json::json!({ "ok": true })),
+    )
+        .into_response()
+}
+
+/* ---------- Server-Sent Events (Real-Time Push) ---------- */
+
+async fn sse_events(
+    State(state): State<AppState>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let rx = state.events_tx.subscribe();
+    let stream = stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(kind) => {
+                    let ev = Event::default().event("update").data(kind);
+                    return Some((Ok(ev), rx));
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let ev = Event::default().event("update").data("refresh");
+                    return Some((Ok(ev), rx));
+                }
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+
+    Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(StdDuration::from_secs(20))
+            .text("ping"),
+    )
+}
+
+/* ---------- Helpers ---------- */
+
+fn internal_err(msg: String) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(serde_json::json!({ "error": msg })),
+    )
+}
+
+fn bad_request(msg: &str) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({ "error": msg })),
+    )
+}
+
+#[derive(Serialize)]
+struct CustomerView {
+    #[serde(flatten)]
+    customer: Customer,
+    status: String,
+    suggested_remark: String,
+    minutes_remaining: Option<i64>,
+    whatsapp_url: Option<String>,
+}
+
+#[derive(Serialize)]
+struct PackageSummary {
+    code: String,
+    label: String,
+    count: usize,
+    total_ugx: i64,
+}
+
+#[derive(Serialize)]
+struct DashboardResponse {
+    now_utc: chrono::DateTime<Utc>,
+    settings: BusinessSettings,
+    router_configured: bool,
+    auth_enabled: bool,
+    lan_exposed: bool,
+    auto_sync_secs: u64,
+    kpis: DashboardKpis,
+    customers: Vec<CustomerView>,
+    recent_sales: Vec<Sale>,
+    package_breakdown: Vec<PackageSummary>,
+    expenses: Vec<Expense>,
+    bandwidth_logs: Vec<BandwidthLog>,
+    router_snapshot: Option<RouterSnapshot>,
+    whitelist_audit: Option<WhitelistAudit>,
+}
+
+#[derive(Serialize)]
+struct DashboardKpis {
+    active_customers: usize,
+    expiring_soon: usize,
+    expired_customers: usize,
+    regular_count: usize,
+    walkin_count: usize,
+    db_tracked_slots: usize,
+    router_slots_used: Option<usize>,
+    whitelist_slot_limit: usize,
+    month_gross_sales_ugx: i64,
+    month_other_expenses_ugx: i64,
+    month_airtel_cost_ugx: i64,
+    month_net_profit_ugx: i64,
+    revenue_target_ugx: i64,
+    target_budget_gb: f64,
+    day_of_month: u32,
+    expected_pace_gb: f64,
+    latest_recorded_gb: Option<f64>,
+}
+
+fn format_whatsapp_url(phone: &str, country_code: &str, name: &str) -> Option<String> {
+    let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() < 9 {
+        return None;
+    }
+    let intl = if digits.starts_with(country_code) {
+        digits
+    } else if let Some(stripped) = digits.strip_prefix('0') {
+        format!("{country_code}{stripped}")
+    } else {
+        format!("{country_code}{digits}")
+    };
+    let msg = format!(
+        "Hello {}, your Wi-Fi package is expiring soon. Reply to renew your connection!",
+        name.trim()
+    );
+    let encoded: String = msg
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            b' ' => "%20".to_string(),
+            _ => format!("%{:02X}", b),
+        })
+        .collect();
+    Some(format!("https://wa.me/{intl}?text={encoded}"))
+}
+
+async fn get_dashboard(
+    State(state): State<AppState>,
+) -> Result<Json<DashboardResponse>, (StatusCode, Json<serde_json::Value>)> {
+    let now = Utc::now();
+    let local_now = Local::now();
+    let cur_year = local_now.year();
+    let cur_month = local_now.month();
+
+    let settings = state.store.get_settings().map_err(internal_err)?;
+    let customers = state.store.list_customers().map_err(internal_err)?;
+    let sales = state.store.list_sales().map_err(internal_err)?;
+    let expenses = state.store.list_expenses().map_err(internal_err)?;
+    let bandwidth_logs = state.store.list_bandwidth_logs().map_err(internal_err)?;
+    let router_snapshot = state.store.get_router_snapshot().map_err(internal_err)?;
+
+    let mut active_customers = 0usize;
+    let mut expiring_soon = 0usize;
+    let mut expired_customers = 0usize;
+    let mut regular_count = 0usize;
+    let mut walkin_count = 0usize;
+
+    let customer_views: Vec<CustomerView> = customers
+        .iter()
+        .map(|c| {
+            match c.customer_type {
+                CustomerType::Regular => regular_count += 1,
+                CustomerType::WalkIn => walkin_count += 1,
+            }
+            let (status, mins_left) = match c.expires_at {
+                Some(exp) if exp > now => {
+                    active_customers += 1;
+                    let mins = (exp - now).num_minutes();
+                    if c.is_expiring_soon_at(now) {
+                        expiring_soon += 1;
+                        ("expiring_soon".to_string(), Some(mins))
+                    } else {
+                        ("active".to_string(), Some(mins))
+                    }
+                }
+                Some(exp) => {
+                    expired_customers += 1;
+                    ("expired".to_string(), Some((exp - now).num_minutes()))
+                }
+                None => ("unpaid".to_string(), None),
+            };
+            CustomerView {
+                suggested_remark: c.suggested_remark(),
+                whatsapp_url: format_whatsapp_url(
+                    &c.phone,
+                    &settings.whatsapp_country_code,
+                    &c.name,
+                ),
+                customer: c.clone(),
+                status,
+                minutes_remaining: mins_left,
+            }
+        })
+        .collect();
+
+    let mut month_gross_sales_ugx = 0i64;
+    let mut pkg_map: HashMap<String, PackageSummary> = HashMap::new();
+    for s in &sales {
+        let local_paid = s.paid_at.with_timezone(&Local);
+        if local_paid.year() == cur_year && local_paid.month() == cur_month {
+            month_gross_sales_ugx += s.amount_ugx;
+            let entry = pkg_map
+                .entry(s.package_code.clone())
+                .or_insert_with(|| PackageSummary {
+                    code: s.package_code.clone(),
+                    label: s.package_label.clone(),
+                    count: 0,
+                    total_ugx: 0,
+                });
+            entry.count += 1;
+            entry.total_ugx += s.amount_ugx;
+        }
+    }
+    let mut package_breakdown: Vec<PackageSummary> = pkg_map.into_values().collect();
+    package_breakdown.sort_by(|a, b| b.total_ugx.cmp(&a.total_ugx));
+
+    let month_other_expenses_ugx: i64 = expenses
+        .iter()
+        .filter(|e| {
+            let d = e.incurred_at.with_timezone(&Local);
+            d.year() == cur_year && d.month() == cur_month
+        })
+        .map(|e| e.amount_ugx)
+        .sum();
+
+    let month_net_profit_ugx =
+        month_gross_sales_ugx - settings.airtel_monthly_cost_ugx - month_other_expenses_ugx;
+
+    let target_budget_gb = settings.monthly_allowance_gb * (settings.target_usage_pct / 100.0);
+    let day_of_month = local_now.day().min(30);
+    let expected_pace_gb = (target_budget_gb / 30.0) * (day_of_month as f64);
+    let latest_recorded_gb = bandwidth_logs.first().map(|b| b.total_gb);
+
+    let whitelist_audit = router_snapshot
+        .as_ref()
+        .filter(|s| s.ok)
+        .map(|s| compute_whitelist_audit(&customers, s, now));
+
+    let router_slots_used = router_snapshot
+        .as_ref()
+        .filter(|s| s.ok)
+        .map(|s| s.whitelist_count);
+
+    let kpis = DashboardKpis {
+        active_customers,
+        expiring_soon,
+        expired_customers,
+        regular_count,
+        walkin_count,
+        db_tracked_slots: customers.len(),
+        router_slots_used,
+        whitelist_slot_limit: settings.whitelist_slot_limit,
+        month_gross_sales_ugx,
+        month_other_expenses_ugx,
+        month_airtel_cost_ugx: settings.airtel_monthly_cost_ugx,
+        month_net_profit_ugx,
+        revenue_target_ugx: settings.monthly_revenue_target_ugx,
+        target_budget_gb,
+        day_of_month,
+        expected_pace_gb,
+        latest_recorded_gb,
+    };
+
+    Ok(Json(DashboardResponse {
+        now_utc: now,
+        settings,
+        router_configured: state.router_cfg.is_configured(),
+        auth_enabled: state.auth.is_enabled(),
+        lan_exposed: state.auth.lan_exposed,
+        auto_sync_secs: state.auto_sync_secs.load(Ordering::Relaxed),
+        kpis,
+        customers: customer_views,
+        recent_sales: sales.into_iter().take(50).collect(),
+        package_breakdown,
+        expenses,
+        bandwidth_logs: bandwidth_logs.into_iter().take(60).collect(),
+        router_snapshot,
+        whitelist_audit,
+    }))
+}
+
+async fn list_customers(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Customer>>, (StatusCode, Json<serde_json::Value>)> {
+    state
+        .store
+        .list_customers()
+        .map(Json)
+        .map_err(internal_err)
+}
+
+#[derive(Deserialize)]
+struct UpsertCustomerReq {
+    name: String,
+    #[serde(default)]
+    phone: String,
+    mac: String,
+    #[serde(default)]
+    customer_type: CustomerType,
+    #[serde(default)]
+    notes: String,
+    package_code: Option<String>,
+    payment_method: Option<String>,
+    custom_amount_ugx: Option<i64>,
+    expires_at: Option<chrono::DateTime<Utc>>,
+}
+
+async fn create_customer(
+    State(state): State<AppState>,
+    Json(req): Json<UpsertCustomerReq>,
+) -> Result<Json<Customer>, (StatusCode, Json<serde_json::Value>)> {
+    if req.name.trim().is_empty() {
+        return Err(bad_request("Customer name is required"));
+    }
+    let mac = normalize_mac(&req.mac);
+    if mac.is_empty() {
+        return Err(bad_request("MAC address is required"));
+    }
+
+    let now = Utc::now();
+    let mut customer = Customer {
+        id: Uuid::new_v4().to_string(),
+        name: req.name.trim().to_string(),
+        phone: req.phone.trim().to_string(),
+        mac,
+        customer_type: req.customer_type,
+        current_package_code: None,
+        current_package_label: None,
+        activated_at: None,
+        expires_at: None,
+        notes: req.notes.trim().to_string(),
+        created_at: now,
+    };
+
+    if let Some(exp) = req.expires_at {
+        customer.expires_at = Some(exp);
+        customer.activated_at = Some(now);
+    }
+
+    if let Some(pkg_code) = req.package_code.filter(|s| !s.trim().is_empty()) {
+        let settings = state.store.get_settings().map_err(internal_err)?;
+        let pkg = settings
+            .packages
+            .iter()
+            .find(|p| p.code == pkg_code)
+            .ok_or_else(|| bad_request("Unknown package code"))?;
+        let exp = now + Duration::hours(pkg.duration_hours);
+        customer.current_package_code = Some(pkg.code.clone());
+        customer.current_package_label = Some(pkg.label.clone());
+        customer.activated_at = Some(now);
+        customer.expires_at = Some(exp);
+
+        let sale = Sale {
+            id: Uuid::new_v4().to_string(),
+            customer_id: customer.id.clone(),
+            customer_name: customer.name.clone(),
+            customer_mac: customer.mac.clone(),
+            package_code: pkg.code.clone(),
+            package_label: pkg.label.clone(),
+            amount_ugx: req.custom_amount_ugx.unwrap_or(pkg.price_ugx),
+            duration_hours: pkg.duration_hours,
+            payment_method: req.payment_method.unwrap_or_else(|| "Cash".to_string()),
+            paid_at: now,
+            expires_at: exp,
+        };
+        state.store.add_sale(&sale).map_err(internal_err)?;
+    }
+
+    state.store.upsert_customer(&customer).map_err(internal_err)?;
+    state.notify("customers");
+    Ok(Json(customer))
+}
+
+async fn update_customer(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpsertCustomerReq>,
+) -> Result<Json<Customer>, (StatusCode, Json<serde_json::Value>)> {
+    let mut existing = state
+        .store
+        .get_customer(&id)
+        .map_err(internal_err)?
+        .ok_or_else(|| bad_request("Customer not found"))?;
+    if !req.name.trim().is_empty() {
+        existing.name = req.name.trim().to_string();
+    }
+    existing.phone = req.phone.trim().to_string();
+    if !req.mac.trim().is_empty() {
+        existing.mac = normalize_mac(&req.mac);
+    }
+    existing.customer_type = req.customer_type;
+    existing.notes = req.notes.trim().to_string();
+    if let Some(exp) = req.expires_at {
+        existing.expires_at = Some(exp);
+    }
+    state.store.upsert_customer(&existing).map_err(internal_err)?;
+    state.notify("customers");
+    Ok(Json(existing))
+}
+
+async fn delete_customer(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let deleted = state.store.delete_customer(&id).map_err(internal_err)?;
+    state.notify("customers");
+    Ok(Json(serde_json::json!({ "deleted": deleted })))
+}
+
+async fn list_sales(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Sale>>, (StatusCode, Json<serde_json::Value>)> {
+    state.store.list_sales().map(Json).map_err(internal_err)
+}
+
+#[derive(Deserialize)]
+struct RecordSaleReq {
+    customer_id: String,
+    package_code: String,
+    #[serde(default = "default_payment_method")]
+    payment_method: String,
+    custom_amount_ugx: Option<i64>,
+    #[serde(default)]
+    extend_existing: bool,
+}
+
+fn default_payment_method() -> String {
+    "Cash".to_string()
+}
+
+async fn record_sale(
+    State(state): State<AppState>,
+    Json(req): Json<RecordSaleReq>,
+) -> Result<Json<Sale>, (StatusCode, Json<serde_json::Value>)> {
+    let settings = state.store.get_settings().map_err(internal_err)?;
+    let pkg = settings
+        .packages
+        .iter()
+        .find(|p| p.code == req.package_code)
+        .ok_or_else(|| bad_request("Unknown package code"))?;
+
+    let mut customer = state
+        .store
+        .get_customer(&req.customer_id)
+        .map_err(internal_err)?
+        .ok_or_else(|| bad_request("Customer not found"))?;
+
+    let now = Utc::now();
+    let base_time = if req.extend_existing {
+        customer.expires_at.filter(|&e| e > now).unwrap_or(now)
+    } else {
+        now
+    };
+    let expires_at = base_time + Duration::hours(pkg.duration_hours);
+
+    customer.current_package_code = Some(pkg.code.clone());
+    customer.current_package_label = Some(pkg.label.clone());
+    customer.activated_at = Some(now);
+    customer.expires_at = Some(expires_at);
+    if matches!(pkg.code.as_str(), "weekly" | "monthly") {
+        customer.customer_type = CustomerType::Regular;
+    }
+
+    let sale = Sale {
+        id: Uuid::new_v4().to_string(),
+        customer_id: customer.id.clone(),
+        customer_name: customer.name.clone(),
+        customer_mac: customer.mac.clone(),
+        package_code: pkg.code.clone(),
+        package_label: pkg.label.clone(),
+        amount_ugx: req.custom_amount_ugx.unwrap_or(pkg.price_ugx),
+        duration_hours: pkg.duration_hours,
+        payment_method: req.payment_method,
+        paid_at: now,
+        expires_at,
+    };
+
+    state.store.upsert_customer(&customer).map_err(internal_err)?;
+    state.store.add_sale(&sale).map_err(internal_err)?;
+    state.notify("sales");
+    Ok(Json(sale))
+}
+
+async fn list_expenses(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Expense>>, (StatusCode, Json<serde_json::Value>)> {
+    state.store.list_expenses().map(Json).map_err(internal_err)
+}
+
+#[derive(Deserialize)]
+struct CreateExpenseReq {
+    category: String,
+    description: String,
+    amount_ugx: i64,
+}
+
+async fn create_expense(
+    State(state): State<AppState>,
+    Json(req): Json<CreateExpenseReq>,
+) -> Result<Json<Expense>, (StatusCode, Json<serde_json::Value>)> {
+    if req.amount_ugx <= 0 {
+        return Err(bad_request("Amount must be positive"));
+    }
+    let expense = Expense {
+        id: Uuid::new_v4().to_string(),
+        category: req.category.trim().to_string(),
+        description: req.description.trim().to_string(),
+        amount_ugx: req.amount_ugx,
+        incurred_at: Utc::now(),
+    };
+    state.store.add_expense(&expense).map_err(internal_err)?;
+    state.notify("expenses");
+    Ok(Json(expense))
+}
+
+async fn delete_expense(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let deleted = state.store.delete_expense(&id).map_err(internal_err)?;
+    state.notify("expenses");
+    Ok(Json(serde_json::json!({ "deleted": deleted })))
+}
+
+async fn list_bandwidth(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<BandwidthLog>>, (StatusCode, Json<serde_json::Value>)> {
+    state
+        .store
+        .list_bandwidth_logs()
+        .map(Json)
+        .map_err(internal_err)
+}
+
+#[derive(Deserialize)]
+struct CreateBandwidthReq {
+    total_gb: f64,
+    #[serde(default)]
+    note: String,
+}
+
+async fn create_bandwidth_log(
+    State(state): State<AppState>,
+    Json(req): Json<CreateBandwidthReq>,
+) -> Result<Json<BandwidthLog>, (StatusCode, Json<serde_json::Value>)> {
+    if req.total_gb < 0.0 {
+        return Err(bad_request("GB value cannot be negative"));
+    }
+    let log = BandwidthLog {
+        id: Uuid::new_v4().to_string(),
+        recorded_at: Utc::now(),
+        source: "my_airtel_manual".to_string(),
+        rx_bytes: 0,
+        tx_bytes: 0,
+        total_gb: req.total_gb,
+        note: req.note.trim().to_string(),
+    };
+    state.store.add_bandwidth_log(&log).map_err(internal_err)?;
+    state.notify("bandwidth");
+    Ok(Json(log))
+}
+
+async fn get_settings(
+    State(state): State<AppState>,
+) -> Result<Json<BusinessSettings>, (StatusCode, Json<serde_json::Value>)> {
+    state.store.get_settings().map(Json).map_err(internal_err)
+}
+
+async fn update_settings(
+    State(state): State<AppState>,
+    Json(settings): Json<BusinessSettings>,
+) -> Result<Json<BusinessSettings>, (StatusCode, Json<serde_json::Value>)> {
+    state.store.save_settings(&settings).map_err(internal_err)?;
+    state.notify("settings");
+    Ok(Json(settings))
+}
+
+#[derive(Deserialize)]
+struct AutoSyncReq {
+    interval_secs: u64,
+}
+
+async fn set_auto_sync(
+    State(state): State<AppState>,
+    Json(req): Json<AutoSyncReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    // Allow 0 (off) or >= 60s to avoid kicking out manual router logins
+    if req.interval_secs != 0 && req.interval_secs < 60 {
+        return Err(bad_request("Auto-sync interval must be 0 (off) or at least 60 seconds"));
+    }
+    state
+        .auto_sync_secs
+        .store(req.interval_secs, Ordering::Relaxed);
+    state.notify("auto_sync");
+    Ok(Json(serde_json::json!({ "interval_secs": req.interval_secs })))
+}
+
+pub async fn run_router_sync(state: &AppState) -> Result<RouterSnapshot, String> {
+    let _guard = state.sync_lock.lock().await;
+    let client = ZltClient::new(state.router_cfg.clone())?;
+    let snap = client.fetch_read_only_snapshot().await;
+    state.store.save_router_snapshot(&snap)?;
+
+    if snap.ok && snap.apn_total_gb > 0.0 {
+        let log = BandwidthLog {
+            id: Uuid::new_v4().to_string(),
+            recorded_at: snap.synced_at,
+            source: "router_apn".to_string(),
+            rx_bytes: snap.apn_rx_bytes,
+            tx_bytes: snap.apn_tx_bytes,
+            total_gb: (snap.apn_total_gb * 100.0).round() / 100.0,
+            note: format!(
+                "Auto APN sync ({} clients online, {}/32 whitelist)",
+                snap.connected_devices.len(),
+                snap.whitelist_count
+            ),
+        };
+        let _ = state.store.add_bandwidth_log(&log);
+    }
+
+    state.notify("router");
+    Ok(snap)
+}
+
+async fn trigger_router_sync(
+    State(state): State<AppState>,
+) -> Result<Json<RouterSnapshot>, (StatusCode, Json<serde_json::Value>)> {
+    run_router_sync(&state)
+        .await
+        .map(Json)
+        .map_err(internal_err)
+}
+
+async fn export_json(
+    State(state): State<AppState>,
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
+    let payload = serde_json::json!({
+        "exported_at": Utc::now(),
+        "settings": state.store.get_settings().map_err(internal_err)?,
+        "customers": state.store.list_customers().map_err(internal_err)?,
+        "sales": state.store.list_sales().map_err(internal_err)?,
+        "expenses": state.store.list_expenses().map_err(internal_err)?,
+        "bandwidth_logs": state.store.list_bandwidth_logs().map_err(internal_err)?,
+    });
+    let body = serde_json::to_string_pretty(&payload).map_err(|e| internal_err(e.to_string()))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"airtel-wifi-backup.json\"",
+            ),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+async fn export_sales_csv(
+    State(state): State<AppState>,
+) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
+    let sales = state.store.list_sales().map_err(internal_err)?;
+    let mut csv = String::from(
+        "paid_at_utc,expires_at_utc,customer_name,customer_mac,package_code,package_label,amount_ugx,payment_method\n",
+    );
+    for s in sales {
+        let name = s.customer_name.replace('"', "\"\"");
+        let label = s.package_label.replace('"', "\"\"");
+        let pm = s.payment_method.replace('"', "\"\"");
+        csv.push_str(&format!(
+            "{},{},\"{}\",{},{},\"{}\",{},\"{}\"\n",
+            s.paid_at.to_rfc3339(),
+            s.expires_at.to_rfc3339(),
+            name,
+            s.customer_mac,
+            s.package_code,
+            label,
+            s.amount_ugx,
+            pm
+        ));
+    }
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"airtel-wifi-sales.csv\"",
+            ),
+        ],
+        csv,
+    )
+        .into_response())
+}

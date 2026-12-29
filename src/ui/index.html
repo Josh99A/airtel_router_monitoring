@@ -1,0 +1,1885 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wi-Fi Desk · ZLT X17U</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-subtle: #f9fafb;
+      --surface-hover: #f3f4f6;
+      --border: #e5e7eb;
+      --border-strong: #d1d5db;
+      --ink: #111827;
+      --ink-2: #374151;
+      --muted: #6b7280;
+      --muted-2: #9ca3af;
+      --accent: #d91e2a;
+      --accent-hover: #b91722;
+      --accent-tint: #fef2f2;
+      --ok: #15803d;
+      --ok-dot: #16a34a;
+      --ok-tint: #f0fdf4;
+      --warn: #b45309;
+      --warn-dot: #d97706;
+      --warn-tint: #fffbeb;
+      --danger: #be123c;
+      --danger-dot: #e11d48;
+      --danger-tint: #fff1f2;
+      --info: #1d4ed8;
+      --info-tint: #eff6ff;
+      --radius: 8px;
+      --radius-sm: 6px;
+      --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+      --shadow-lg: 0 20px 40px -12px rgba(16, 24, 40, 0.18), 0 0 0 1px rgba(16, 24, 40, 0.06);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+      --sidebar-w: 224px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    .num { font-variant-numeric: tabular-nums; }
+    .mono { font-family: var(--font-mono); font-size: 12px; }
+    .muted { color: var(--muted); }
+    .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Shell layout */
+    .shell { display: flex; min-height: 100vh; }
+
+    .sidebar {
+      width: var(--sidebar-w);
+      flex-shrink: 0;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+    }
+    .sidebar-head {
+      padding: 16px 16px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .logo-mark {
+      width: 26px; height: 26px; border-radius: 6px;
+      background: var(--accent); color: #fff;
+      display: grid; place-items: center; flex-shrink: 0;
+    }
+    .brand-title { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); }
+    .brand-sub { font-size: 11px; color: var(--muted); }
+
+    .nav-list { padding: 10px 8px; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+    .nav-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 100%; background: transparent; border: none; border-radius: var(--radius-sm);
+      padding: 8px 10px; font-size: 13px; font-weight: 500; color: var(--ink-2);
+      cursor: pointer; text-align: left; transition: background 0.12s, color 0.12s;
+    }
+    .nav-item:hover { background: var(--surface-hover); color: var(--ink); }
+    .nav-item.active {
+      background: var(--surface-hover); color: var(--ink); font-weight: 600;
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+    .nav-left { display: flex; align-items: center; gap: 9px; }
+    .nav-icon { width: 16px; height: 16px; color: var(--muted); flex-shrink: 0; }
+    .nav-item.active .nav-icon { color: var(--ink); }
+    .nav-count {
+      font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 99px;
+      background: var(--surface-hover); color: var(--muted); font-variant-numeric: tabular-nums;
+    }
+    .nav-count.alert { background: var(--danger-tint); color: var(--danger); }
+
+    .sidebar-foot {
+      padding: 12px 14px; border-top: 1px solid var(--border);
+      font-size: 12px; background: var(--surface-subtle);
+    }
+    .router-chip { display: flex; align-items: center; gap: 7px; font-weight: 500; color: var(--ink-2); }
+    .dot { width: 7px; height: 7px; border-radius: 99px; flex-shrink: 0; background: var(--muted-2); }
+    .dot.ok { background: var(--ok-dot); }
+    .dot.warn { background: var(--warn-dot); }
+    .dot.danger { background: var(--danger-dot); }
+    .router-meta { font-size: 11px; color: var(--muted); margin-top: 3px; padding-left: 14px; }
+    .sidebar-exports { display: flex; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+    .text-link { font-size: 11.5px; color: var(--muted); text-decoration: none; font-weight: 500; }
+    .text-link:hover { color: var(--ink); text-decoration: underline; }
+
+    /* Main area */
+    .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .topbar {
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 12px 24px; display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; position: sticky; top: 0; z-index: 20;
+    }
+    .page-title { font-size: 16px; font-weight: 650; letter-spacing: -0.015em; }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .content { padding: 20px 24px 56px; max-width: 1180px; width: 100%; }
+
+    /* Buttons */
+    button, .btn {
+      font-family: inherit; font-size: 13px; font-weight: 500;
+      padding: 7px 12px; border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink);
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      text-decoration: none; transition: background 0.12s, border-color 0.12s, box-shadow 0.12s, transform 0.06s;
+      box-shadow: var(--shadow-sm);
+    }
+    button:hover, .btn:hover { background: var(--surface-subtle); border-color: #9ca3af; }
+    button:active, .btn:active { transform: translateY(0.5px); }
+    button:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid #2563eb; outline-offset: 1px;
+    }
+    button.primary {
+      background: var(--accent); border-color: var(--accent); color: #fff;
+      box-shadow: 0 1px 2px rgba(217, 30, 42, 0.25);
+    }
+    button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    button.ghost, .btn.ghost {
+      background: transparent; border-color: transparent; box-shadow: none; color: var(--ink-2);
+    }
+    button.ghost:hover, .btn.ghost:hover { background: var(--surface-hover); color: var(--ink); }
+    button.danger-ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--muted); }
+    button.danger-ghost:hover { background: var(--danger-tint); color: var(--danger); }
+    button.confirming {
+      background: var(--danger); border-color: var(--danger); color: #fff; box-shadow: none;
+    }
+    button.confirming:hover { background: #9f1239; }
+    button.xs, .btn.xs { padding: 4px 8px; font-size: 12px; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .kbd {
+      font-family: var(--font-mono); font-size: 10.5px; color: var(--muted);
+      background: var(--surface-subtle); border: 1px solid var(--border);
+      border-radius: 4px; padding: 0 4px; line-height: 16px;
+    }
+    button.primary .kbd { background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.28); color: #fff; }
+
+    /* Compact Metric Strip (single quiet surface, hairline dividers) */
+    .metrics-strip {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      display: grid; grid-template-columns: repeat(4, 1fr); margin-bottom: 18px;
+      box-shadow: var(--shadow-sm); overflow: hidden;
+    }
+    .metric { padding: 14px 16px; border-right: 1px solid var(--border); min-width: 0; }
+    .metric:last-child { border-right: none; }
+    .metric-label { font-size: 12px; color: var(--muted); font-weight: 500; display: flex; justify-content: space-between; align-items: center; }
+    .metric-val { font-size: 21px; font-weight: 650; letter-spacing: -0.02em; margin: 4px 0 3px; color: var(--ink); }
+    .metric-sub { font-size: 11.5px; color: var(--muted); }
+
+    /* Segmented 32-slot bar */
+    .seg-bar { display: flex; height: 6px; border-radius: 99px; overflow: hidden; background: #eceef2; margin: 7px 0 5px; gap: 1px; }
+    .seg-regular { background: #2563eb; }
+    .seg-walkin { background: #0d9488; }
+    .seg-expired { background: #e11d48; }
+    .seg-other { background: #9ca3af; }
+
+    .mini-bar { height: 5px; border-radius: 99px; background: #eceef2; overflow: hidden; margin: 7px 0 5px; }
+    .mini-fill { height: 100%; border-radius: 99px; background: #111827; transition: width 0.25s; }
+    .mini-fill.ok { background: var(--ok-dot); }
+    .mini-fill.warn { background: var(--warn-dot); }
+    .mini-fill.danger { background: var(--danger-dot); }
+
+    /* Panels & Tables */
+    .panel {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); box-shadow: var(--shadow-sm);
+    }
+    .panel-head {
+      padding: 12px 16px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .panel-title { font-size: 14px; font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+    .panel-body { padding: 16px; }
+
+    .seg-control {
+      display: inline-flex; background: var(--surface-subtle); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); padding: 2px; gap: 2px;
+    }
+    .seg-btn {
+      border: none; background: transparent; box-shadow: none; color: var(--muted);
+      padding: 4px 10px; font-size: 12px; font-weight: 500; border-radius: 4px;
+    }
+    .seg-btn:hover { color: var(--ink); background: transparent; }
+    .seg-btn.active { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+
+    .search-wrap { position: relative; min-width: 220px; }
+    .search-wrap input { width: 100%; padding-left: 30px; padding-right: 26px; }
+    .search-icon { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--muted-2); pointer-events: none; width: 14px; height: 14px; }
+    .search-kbd { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+
+    input, select, textarea {
+      font-family: inherit; font-size: 13px; color: var(--ink);
+      background: var(--surface); border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm); padding: 7px 10px; transition: border-color 0.12s;
+    }
+    input:hover, select:hover { border-color: #9ca3af; }
+    input::placeholder { color: var(--muted-2); }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      font-size: 11.5px; font-weight: 600; color: var(--muted); text-align: left;
+      padding: 9px 14px; background: var(--surface-subtle); border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    td {
+      padding: 10px 14px; border-bottom: 1px solid #f0f2f5; vertical-align: middle;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover td { background: #fafbfc; }
+    tbody tr.row-expired td:first-child { box-shadow: inset 3px 0 0 var(--danger-dot); }
+    tbody tr.row-soon td:first-child { box-shadow: inset 3px 0 0 var(--warn-dot); }
+
+    /* Quiet status indicators */
+    .status-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; }
+    .status-tag.ok { color: var(--ok); }
+    .status-tag.warn { color: var(--warn); }
+    .status-tag.danger { color: var(--danger); }
+    .status-tag.muted { color: var(--muted); }
+
+    .copy-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-2);
+      background: var(--surface-subtle); border: 1px solid var(--border);
+      border-radius: 5px; padding: 3px 7px; cursor: pointer; box-shadow: none;
+    }
+    .copy-chip:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+    .copy-chip.copied { background: var(--ok-tint); border-color: #bbf7d0; color: var(--ok); }
+
+    .policy-note { font-size: 12px; color: var(--muted); }
+    .policy-note strong { color: var(--ink-2); font-weight: 600; }
+
+    /* Callouts (left border rule, subtle surface) */
+    .callout {
+      background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--border-strong);
+      border-radius: var(--radius-sm); padding: 11px 14px; margin-bottom: 12px;
+    }
+    .callout.danger { border-left-color: var(--danger-dot); background: #fffafb; }
+    .callout.warn { border-left-color: var(--warn-dot); background: #fffdf7; }
+    .callout.info { border-left-color: var(--info); background: #f8fbff; }
+    .callout.ok { border-left-color: var(--ok-dot); background: #f9fefb; }
+    .callout-head { font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .callout-list { list-style: none; margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .callout-list li {
+      font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding-top: 6px; border-top: 1px solid rgba(0,0,0,0.05); flex-wrap: wrap;
+    }
+
+    /* Views */
+    .view { display: none; }
+    .view.active { display: block; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+
+    /* Signal strength bars */
+    .sig-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; margin-right: 4px; vertical-align: middle; }
+    .sig-bars span { width: 3px; background: #e5e7eb; border-radius: 1px; }
+    .sig-bars span.on { background: var(--ok-dot); }
+    .sig-bars.weak span.on { background: var(--warn-dot); }
+    .sig-bars.poor span.on { background: var(--danger-dot); }
+
+    /* Profit waterfall */
+    .waterfall { display: flex; flex-direction: column; gap: 8px; }
+    .wf-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid #f0f2f5; font-size: 13px; }
+    .wf-row.total { border-top: 1px solid var(--border-strong); border-bottom: none; padding-top: 11px; font-weight: 700; font-size: 15px; }
+
+    /* Settings 2-col layout */
+    .setting-section {
+      display: grid; grid-template-columns: 260px 1fr; gap: 24px;
+      padding: 20px 0; border-bottom: 1px solid var(--border);
+    }
+    .setting-section:first-child { padding-top: 0; }
+    .setting-section:last-child { border-bottom: none; padding-bottom: 0; }
+    .setting-desc h3 { font-size: 13.5px; font-weight: 600; margin-bottom: 4px; }
+    .setting-desc p { font-size: 12px; color: var(--muted); }
+    .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 12px; font-weight: 500; color: var(--ink-2); display: flex; justify-content: space-between; }
+    .field-hint { font-size: 11.5px; color: var(--muted); }
+
+    /* Slide-over Drawer */
+    .drawer-backdrop {
+      position: fixed; inset: 0; background: rgba(17, 24, 39, 0.35);
+      opacity: 0; pointer-events: none; transition: opacity 0.18s; z-index: 100;
+      display: flex; justify-content: flex-end;
+    }
+    .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+    .drawer {
+      width: 100%; max-width: 440px; height: 100%; background: var(--surface);
+      box-shadow: var(--shadow-lg); display: flex; flex-direction: column;
+      transform: translateX(100%); transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .drawer-backdrop.open .drawer { transform: translateX(0); }
+    .drawer-head {
+      padding: 16px 20px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .drawer-head h2 { font-size: 15px; font-weight: 650; }
+    .drawer-body { padding: 18px 20px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .drawer-foot {
+      padding: 14px 20px; border-top: 1px solid var(--border); background: var(--surface-subtle);
+      display: flex; justify-content: flex-end; gap: 8px;
+    }
+
+    /* Package selector tiles inside drawer */
+    .pkg-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .pkg-tile {
+      border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+      padding: 10px 11px; text-align: left; background: var(--surface);
+      cursor: pointer; transition: border-color 0.12s, background 0.12s, box-shadow 0.12s;
+      display: flex; flex-direction: column; gap: 2px; box-shadow: none; align-items: flex-start;
+    }
+    .pkg-tile:hover { border-color: #9ca3af; background: var(--surface-subtle); }
+    .pkg-tile.selected {
+      border-color: var(--accent); background: var(--accent-tint);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+    .pkg-tile-name { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+    .pkg-tile-price { font-size: 13.5px; font-weight: 700; color: var(--ink); }
+    .pkg-tile-meta { font-size: 11px; color: var(--muted); }
+
+    .preview-box {
+      background: var(--surface-subtle); border: 1px solid var(--border); border-radius: var(--radius-sm);
+      padding: 9px 11px; font-size: 12px; display: flex; justify-content: space-between; align-items: center;
+    }
+
+    /* Empty state */
+    .empty { padding: 36px 20px; text-align: center; color: var(--muted); }
+    .empty p { margin-bottom: 12px; font-size: 13px; }
+
+    /* Toast */
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; z-index: 200;
+      background: var(--ink); color: #fff; font-size: 13px; font-weight: 500;
+      padding: 10px 14px; border-radius: var(--radius-sm);
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.22);
+      transform: translateY(12px); opacity: 0; pointer-events: none;
+      transition: opacity 0.16s, transform 0.16s;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* Login Gate */
+    .auth-gate {
+      position: fixed; inset: 0; z-index: 300; background: var(--bg);
+      display: none; place-items: center; padding: 20px;
+    }
+    .auth-gate.open { display: grid; }
+    .auth-card {
+      width: 100%; max-width: 360px; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 24px; box-shadow: var(--shadow-lg);
+    }
+    .auth-card h2 { font-size: 16px; font-weight: 650; margin-bottom: 4px; }
+    .auth-err { font-size: 12.5px; color: var(--danger); margin-top: 8px; min-height: 18px; }
+
+    /* Auto-sync selector */
+    .sync-select {
+      font-size: 12.5px; padding: 6px 8px; color: var(--ink-2);
+      background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    }
+    .live-pill {
+      display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted);
+    }
+
+    /* Spinner */
+    .spin { animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .metrics-strip { grid-template-columns: repeat(2, 1fr); }
+      .metric:nth-child(2) { border-right: none; }
+      .metric:nth-child(1), .metric:nth-child(2) { border-bottom: 1px solid var(--border); }
+      .grid-2, .setting-section { grid-template-columns: 1fr; gap: 14px; }
+    }
+    @media (max-width: 760px) {
+      .shell { flex-direction: column; }
+      .sidebar {
+        width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border);
+      }
+      .nav-list { flex-direction: row; overflow-x: auto; padding: 6px 10px; }
+      .nav-item { width: auto; white-space: nowrap; }
+      .nav-item.active { box-shadow: inset 0 -2px 0 var(--accent); }
+      .sidebar-foot { display: none; }
+      .topbar, .content { padding-left: 14px; padding-right: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <div class="logo-mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/>
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">Wi-Fi Desk</div>
+          <div class="brand-sub">ZLT X17U · v4.2.12</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Main navigation">
+        <button class="nav-item active" data-view="customers" onclick="switchView('customers')">
+          <span class="nav-left">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            Customers
+          </span>
+          <span id="nav-badge-customers" class="nav-count">0</span>
+        </button>
+
+        <button class="nav-item" data-view="router" onclick="switchView('router')">
+          <span class="nav-left">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 18h.01M10 18h.01"/><path d="M12 14V6"/><path d="M8 9a5 5 0 0 1 8 0"/></svg>
+            Router Audit
+          </span>
+          <span id="nav-badge-router" class="nav-count">–</span>
+        </button>
+
+        <button class="nav-item" data-view="finance" onclick="switchView('finance')">
+          <span class="nav-left">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+            Finances &amp; Data
+          </span>
+        </button>
+
+        <button class="nav-item" data-view="settings" onclick="switchView('settings')">
+          <span class="nav-left">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+            Settings
+          </span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="router-chip">
+          <span id="sb-dot" class="dot"></span>
+          <span id="sb-status">Router checking…</span>
+        </div>
+        <div id="sb-meta" class="router-meta">192.168.1.1 (read-only)</div>
+        <div class="sidebar-exports">
+          <a class="text-link" href="/api/export/sales.csv">Export CSV</a>
+          <a class="text-link" href="/api/export/json">Backup JSON</a>
+          <button id="btn-logout" class="text-link" style="display:none;background:none;border:none;padding:0;box-shadow:none;cursor:pointer;" onclick="doLogout()">Lock</button>
+        </div>
+        <div class="live-pill" style="margin-top:8px;">
+          <span id="live-dot" class="dot"></span>
+          <span id="live-label">Connecting live…</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main">
+      <header class="topbar">
+        <h1 id="page-title" class="page-title">Customers</h1>
+        <div class="topbar-actions">
+          <select id="auto-sync-sel" class="sync-select" onchange="changeAutoSync(this.value)" title="Background router auto-sync interval">
+            <option value="0">Auto-sync: Off</option>
+            <option value="60">Auto-sync: 1m</option>
+            <option value="180">Auto-sync: 3m</option>
+            <option value="300">Auto-sync: 5m</option>
+            <option value="600">Auto-sync: 10m</option>
+          </select>
+          <button id="btn-sync" onclick="syncRouter()" title="Shortcut: R">
+            <svg id="sync-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            <span>Sync Router</span>
+          </button>
+          <button class="primary" onclick="openCustomerDrawer()" title="Shortcut: N">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+            <span>New Sale</span>
+            <span class="kbd">N</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="content">
+        <div id="lan-warn-banner" class="callout warn" style="display:none;">
+          <div class="callout-head">LAN access is open without a password</div>
+          <div class="muted" style="font-size:12.5px;margin-top:2px;">Your Wi-Fi customers share this local network. Add <code>DASHBOARD_PASS=yourpin</code> to <code>.env</code> and restart the server to lock access.</div>
+        </div>
+
+        <!-- Quiet Summary Strip -->
+        <section class="metrics-strip" aria-label="Key business metrics">
+          <div class="metric">
+            <div class="metric-label"><span>Active Access</span><span id="m-exp-tag" class="num"></span></div>
+            <div class="metric-val num" id="m-active">–</div>
+            <div class="metric-sub" id="m-active-sub">–</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label"><span>Whitelist Slots</span><span id="m-slot-src" style="font-size:11px;"></span></div>
+            <div class="metric-val num" id="m-slots">–</div>
+            <div class="seg-bar" id="m-slot-bar" title="Blue: Regular · Teal: Walk-in · Red: Expired · Gray: Untracked"></div>
+            <div class="metric-sub" id="m-slots-sub">–</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label"><span>Month Net Profit</span><span id="m-rev-pct" class="num"></span></div>
+            <div class="metric-val num" id="m-profit">–</div>
+            <div class="mini-bar"><div id="m-rev-bar" class="mini-fill" style="width:0%"></div></div>
+            <div class="metric-sub num" id="m-profit-sub">–</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label"><span>Data Burn</span><span id="m-day-lbl" class="num"></span></div>
+            <div class="metric-val num" id="m-gb">–</div>
+            <div class="mini-bar"><div id="m-gb-bar" class="mini-fill" style="width:0%"></div></div>
+            <div class="metric-sub num" id="m-gb-sub">–</div>
+          </div>
+        </section>
+
+        <!-- VIEW 1: CUSTOMERS -->
+        <section id="view-customers" class="view active">
+          <div class="panel">
+            <div class="panel-head">
+              <div class="seg-control" id="cust-filters" role="tablist">
+                <button class="seg-btn active" onclick="setFilter('all', this)">All</button>
+                <button class="seg-btn" onclick="setFilter('needs_action', this)">Needs Action</button>
+                <button class="seg-btn" onclick="setFilter('active', this)">Active</button>
+                <button class="seg-btn" onclick="setFilter('regular', this)">Regulars</button>
+                <button class="seg-btn" onclick="setFilter('walk_in', this)">Walk-ins</button>
+              </div>
+              <div class="search-wrap">
+                <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="cust-search" placeholder="Filter by name, MAC, phone…" oninput="renderCustomers()" />
+                <span class="kbd search-kbd">/</span>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Customer</th>
+                    <th>Device MAC</th>
+                    <th>Status &amp; Time Left</th>
+                    <th>Router Remark</th>
+                    <th>Slot Rule</th>
+                    <th style="text-align:right;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="customers-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: ROUTER LIVE AUDIT -->
+        <section id="view-router" class="view">
+          <div id="router-banner" class="callout info">
+            <div class="callout-head">Read-only sync with ZLT X17U (192.168.1.1)</div>
+            <div class="muted" style="font-size:12.5px;margin-top:3px;">Click <b>Sync Router</b> to pull live APN byte counters, connected 2.4G/5G devices, and your 32-slot MAC whitelist.</div>
+          </div>
+
+          <div id="audit-alerts"></div>
+
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <div class="panel-title">Connected Devices <span id="online-count" class="nav-count">0</span></div>
+                <span class="muted" style="font-size:12px;">Live Wi-Fi &amp; DHCP</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Client</th>
+                      <th>Band / IP</th>
+                      <th>Signal &amp; Link</th>
+                    </tr>
+                  </thead>
+                  <tbody id="online-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <div class="panel-title">Router Whitelist <span id="wl-count" class="nav-count">0 / 32</span></div>
+                <input id="wl-search" placeholder="Search MAC or remark…" oninput="renderWhitelistTable()" style="width:170px;padding:4px 8px;font-size:12px;" />
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>State</th>
+                      <th>MAC &amp; Remark</th>
+                      <th style="text-align:right;">Register</th>
+                    </tr>
+                  </thead>
+                  <tbody id="wl-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: FINANCES & DATA PACE -->
+        <section id="view-finance" class="view">
+          <div class="stack">
+            <div class="grid-2">
+              <div class="panel">
+                <div class="panel-head">
+                  <div class="panel-title">Monthly Profit Statement</div>
+                  <button class="xs" onclick="openExpenseDrawer()">+ Log Expense</button>
+                </div>
+                <div class="panel-body">
+                  <div id="profit-waterfall" class="waterfall"></div>
+                  <div style="margin-top:16px;">
+                    <div style="font-size:12px;font-weight:600;color:var(--muted);margin-bottom:6px;">Sales by Package (This Month)</div>
+                    <div class="table-wrap">
+                      <table>
+                        <thead><tr><th>Package</th><th class="num">Count</th><th class="num" style="text-align:right;">Total</th></tr></thead>
+                        <tbody id="pkg-mix-tbody"></tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <div class="panel-title">1.1 TB Monthly Pace</div>
+                  <button class="xs" onclick="openBandwidthDrawer()">+ Log GB</button>
+                </div>
+                <div class="panel-body">
+                  <div id="bw-chart-wrap" style="margin-bottom:12px;"></div>
+                  <div class="muted" style="font-size:11.5px;margin-bottom:10px;">
+                    85% planning milestones: <b>Day 7</b> 218 GB · <b>Day 14</b> 436 GB · <b>Day 21</b> 655 GB · <b>Day 30</b> 935 GB
+                  </div>
+                  <div class="table-wrap" style="max-height:220px;overflow-y:auto;">
+                    <table>
+                      <thead><tr><th>Recorded</th><th>Source</th><th class="num">Used GB</th><th>Note</th></tr></thead>
+                      <tbody id="bw-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="panel">
+                <div class="panel-head">
+                  <div class="panel-title">Operating Expenses</div>
+                  <button class="xs" onclick="openExpenseDrawer()">+ Log Expense</button>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>Date</th><th>Category</th><th>Description</th><th class="num" style="text-align:right;">Amount</th><th></th></tr></thead>
+                    <tbody id="expenses-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <div class="panel-title">Recent Sales</div>
+                  <a class="btn xs ghost" href="/api/export/sales.csv">Download CSV</a>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>Time</th><th>Customer</th><th>Package</th><th class="num" style="text-align:right;">Paid</th></tr></thead>
+                    <tbody id="sales-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: SETTINGS -->
+        <section id="view-settings" class="view">
+          <div class="panel">
+            <div class="panel-head">
+              <div class="panel-title">Business &amp; Pricing Settings</div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span id="settings-dirty" class="muted" style="font-size:12px;display:none;">Unsaved changes</span>
+                <button class="primary" onclick="saveSettings()">Save Changes</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <form id="settings-form" oninput="markSettingsDirty()" onsubmit="event.preventDefault(); saveSettings();">
+                <div class="setting-section">
+                  <div class="setting-desc">
+                    <h3>Financial &amp; Data Targets</h3>
+                    <p>Used to calculate real net profit and daily GB burn pace across your 30-day cycle.</p>
+                  </div>
+                  <div class="field-grid">
+                    <div class="field"><label>Airtel Monthly Cost (UGX)</label><input id="s-airtel" type="number" class="num" required /></div>
+                    <div class="field"><label>Monthly Revenue Target (UGX)</label><input id="s-rev-target" type="number" class="num" required /></div>
+                    <div class="field"><label>Monthly Data Allowance (GB)</label><input id="s-gb-allow" type="number" class="num" required /></div>
+                    <div class="field"><label>Conservative Target (%)</label><input id="s-gb-pct" type="number" min="10" max="100" class="num" required /></div>
+                    <div class="field"><label>Whitelist Slot Cap</label><input id="s-wl-cap" type="number" class="num" required /></div>
+                    <div class="field"><label>WhatsApp Country Code</label><input id="s-wa-cc" class="mono" required /></div>
+                  </div>
+                </div>
+
+                <div class="setting-section">
+                  <div class="setting-desc">
+                    <h3>Time-Limited Packages</h3>
+                    <p>Adjust prices here when running pricing trials (for example, Weekly UGX 6,000 or Monthly UGX 22,000). Past sales stay unchanged.</p>
+                  </div>
+                  <div id="settings-pkgs" class="stack" style="gap:10px;"></div>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- SLIDE-OVER DRAWER: NEW SALE / EDIT CUSTOMER / IMPORT -->
+  <div id="drawer-customer" class="drawer-backdrop" onclick="if(event.target===this) closeDrawers()">
+    <div class="drawer" role="dialog" aria-modal="true">
+      <div class="drawer-head">
+        <h2 id="cd-title">New Customer &amp; Sale</h2>
+        <button class="ghost xs" onclick="closeDrawers()" aria-label="Close">✕</button>
+      </div>
+      <form id="form-customer" class="drawer-body" onsubmit="submitCustomerForm(event)">
+        <input type="hidden" id="cd-id" />
+
+        <div class="field">
+          <label>Customer Name *</label>
+          <input id="cd-name" required placeholder="e.g. John Mukasa" autocomplete="off" oninput="updateRemarkPreview()" />
+        </div>
+
+        <div class="field-grid" style="grid-template-columns:1fr 1fr;">
+          <div class="field">
+            <label>Phone (WhatsApp)</label>
+            <input id="cd-phone" placeholder="0701 234 567" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label>Slot Policy</label>
+            <select id="cd-type" onchange="updateRemarkPreview()">
+              <option value="regular">Regular (Keep &amp; Toggle OFF)</option>
+              <option value="walk_in">Walk-in (Delete on expiry)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label><span>Device MAC Address *</span><span id="cd-mac-state" class="field-hint"></span></label>
+          <input id="cd-mac" required class="mono" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" oninput="formatMacInput(this)" />
+          <span class="field-hint">For repeat customers, ask them to set phone Wi-Fi privacy to <b>Phone/Device MAC</b>.</span>
+        </div>
+
+        <div id="cd-pkg-section" class="field">
+          <label>Select Package (Optional when importing)</label>
+          <div id="cd-pkg-tiles" class="pkg-tiles"></div>
+          <input type="hidden" id="cd-pkg-code" />
+        </div>
+
+        <div id="cd-pay-row" class="field-grid" style="grid-template-columns:1fr 1fr;">
+          <div class="field">
+            <label>Amount Paid (UGX)</label>
+            <input id="cd-amount" type="number" class="num" placeholder="Auto from package" />
+          </div>
+          <div class="field">
+            <label>Payment Method</label>
+            <select id="cd-pay">
+              <option value="Cash">Cash</option>
+              <option value="Airtel Money">Airtel Money</option>
+              <option value="MTN MoMo">MTN MoMo</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="cd-expiry-override-wrap" class="field">
+          <label>Custom Expiry Override (optional — no sale logged)</label>
+          <input id="cd-expiry" type="datetime-local" oninput="updateRemarkPreview()" />
+          <span class="field-hint">Useful when importing an already-paid customer from your router.</span>
+        </div>
+
+        <div class="field">
+          <label>Notes</label>
+          <input id="cd-notes" placeholder="e.g. Samsung A15, Shop next door" />
+        </div>
+
+        <div class="preview-box">
+          <span class="muted">Suggested Router Remark</span>
+          <span id="cd-remark-preview" class="mono" style="font-weight:600;">–</span>
+        </div>
+      </form>
+      <div class="drawer-foot">
+        <button type="button" onclick="closeDrawers()">Cancel</button>
+        <button type="submit" form="form-customer" id="cd-submit" class="primary">Save &amp; Activate</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SLIDE-OVER DRAWER: RENEW -->
+  <div id="drawer-renew" class="drawer-backdrop" onclick="if(event.target===this) closeDrawers()">
+    <div class="drawer" role="dialog" aria-modal="true">
+      <div class="drawer-head">
+        <h2>Renew Access</h2>
+        <button class="ghost xs" onclick="closeDrawers()" aria-label="Close">✕</button>
+      </div>
+      <form id="form-renew" class="drawer-body" onsubmit="submitRenew(event)">
+        <input type="hidden" id="rn-id" />
+        <div class="preview-box">
+          <div>
+            <div id="rn-name" style="font-weight:600;color:var(--ink);"></div>
+            <div id="rn-mac" class="mono muted"></div>
+          </div>
+          <span id="rn-status" class="status-tag"></span>
+        </div>
+
+        <div class="field">
+          <label>Choose Package</label>
+          <div id="rn-pkg-tiles" class="pkg-tiles"></div>
+          <input type="hidden" id="rn-pkg-code" />
+        </div>
+
+        <div class="field-grid" style="grid-template-columns:1fr 1fr;">
+          <div class="field">
+            <label>Amount Paid (UGX)</label>
+            <input id="rn-amount" type="number" class="num" required />
+          </div>
+          <div class="field">
+            <label>Payment Method</label>
+            <select id="rn-pay">
+              <option>Cash</option>
+              <option>Airtel Money</option>
+              <option>MTN MoMo</option>
+              <option>Other</option>
+            </select>
+          </div>
+        </div>
+
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+          <input id="rn-extend" type="checkbox" checked />
+          Extend from current expiry if still active
+        </label>
+      </form>
+      <div class="drawer-foot">
+        <button type="button" onclick="closeDrawers()">Cancel</button>
+        <button type="submit" form="form-renew" class="primary">Record Renewal</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SLIDE-OVER DRAWER: EXPENSE -->
+  <div id="drawer-expense" class="drawer-backdrop" onclick="if(event.target===this) closeDrawers()">
+    <div class="drawer" role="dialog" aria-modal="true" style="max-width:380px;">
+      <div class="drawer-head">
+        <h2>Log Operating Expense</h2>
+        <button class="ghost xs" onclick="closeDrawers()" aria-label="Close">✕</button>
+      </div>
+      <form id="form-expense" class="drawer-body" onsubmit="submitExpense(event)">
+        <div class="field">
+          <label>Category</label>
+          <select id="ex-cat">
+            <option>Electricity</option>
+            <option>Payment Fees</option>
+            <option>Repairs</option>
+            <option>Transport</option>
+            <option>Other</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Description *</label>
+          <input id="ex-desc" required placeholder="e.g. Monthly Yaka share" />
+        </div>
+        <div class="field">
+          <label>Amount (UGX) *</label>
+          <input id="ex-amt" type="number" min="1" class="num" required placeholder="15000" />
+        </div>
+      </form>
+      <div class="drawer-foot">
+        <button type="button" onclick="closeDrawers()">Cancel</button>
+        <button type="submit" form="form-expense" class="primary">Save Expense</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SLIDE-OVER DRAWER: BANDWIDTH -->
+  <div id="drawer-bw" class="drawer-backdrop" onclick="if(event.target===this) closeDrawers()">
+    <div class="drawer" role="dialog" aria-modal="true" style="max-width:380px;">
+      <div class="drawer-head">
+        <h2>Log Bandwidth Reading</h2>
+        <button class="ghost xs" onclick="closeDrawers()" aria-label="Close">✕</button>
+      </div>
+      <form id="form-bw" class="drawer-body" onsubmit="submitBandwidth(event)">
+        <div class="field">
+          <label>Cumulative Used This Month (GB) *</label>
+          <input id="bw-gb" type="number" step="0.01" min="0" class="num" required placeholder="e.g. 214.5" />
+          <span class="field-hint">Enter the total used from My Airtel app so you can track against the 935 GB target.</span>
+        </div>
+        <div class="field">
+          <label>Note</label>
+          <input id="bw-note" placeholder="e.g. Evening check" />
+        </div>
+      </form>
+      <div class="drawer-foot">
+        <button type="button" onclick="closeDrawers()">Cancel</button>
+        <button type="submit" form="form-bw" class="primary">Save Reading</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOGIN GATE OVERLAY -->
+  <div id="auth-gate" class="auth-gate" role="dialog" aria-modal="true" aria-label="Unlock Wi-Fi Desk">
+    <form class="auth-card" onsubmit="submitLogin(event)">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
+        <div class="logo-mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+        </div>
+        <div>
+          <h2>Unlock Wi-Fi Desk</h2>
+          <div class="muted" style="font-size:12px;">Enter your dashboard password or PIN</div>
+        </div>
+      </div>
+      <div class="field">
+        <label for="auth-pass">Password / PIN</label>
+        <input id="auth-pass" type="password" autocomplete="current-password" required placeholder="Enter password…" />
+      </div>
+      <div id="auth-err" class="auth-err"></div>
+      <button type="submit" id="auth-submit" class="primary" style="width:100%;margin-top:10px;">Unlock</button>
+    </form>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    let STATE = null;
+    let ACTIVE_VIEW = 'customers';
+    let ACTIVE_FILTER = 'all';
+    const CONFIRM_TIMERS = new Map();
+
+    const VIEW_TITLES = {
+      customers: 'Customers',
+      router: 'ZLT X17U Router Audit',
+      finance: 'Finances & Data Pace',
+      settings: 'Settings & Pricing',
+    };
+
+    const ugx = n => 'UGX ' + Number(n || 0).toLocaleString('en-UG');
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+    function fmtDate(iso) {
+      if (!iso) return '–';
+      return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+    function fmtRemaining(mins) {
+      if (mins === null || mins === undefined) return 'No active package';
+      const abs = Math.abs(mins);
+      const d = Math.floor(abs / 1440), h = Math.floor((abs % 1440) / 60), m = abs % 60;
+      const parts = [];
+      if (d) parts.push(d + 'd');
+      if (h) parts.push(h + 'h');
+      if (!d && m) parts.push(m + 'm');
+      const txt = parts.join(' ') || '<1m';
+      return mins < 0 ? `${txt} overdue` : `${txt} left`;
+    }
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(window.__t);
+      window.__t = setTimeout(() => el.classList.remove('show'), 2800);
+    }
+
+    function copyInline(btn, text) {
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = btn.innerHTML;
+        btn.classList.add('copied');
+        btn.textContent = 'Copied ✓';
+        setTimeout(() => { btn.classList.remove('copied'); btn.innerHTML = orig; }, 1400);
+      });
+    }
+
+    function switchView(name) {
+      ACTIVE_VIEW = name;
+      document.getElementById('page-title').textContent = VIEW_TITLES[name] || name;
+      document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+      document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+    }
+
+    function setFilter(f, btn) {
+      ACTIVE_FILTER = f;
+      document.querySelectorAll('#cust-filters .seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderCustomers();
+    }
+
+    function closeDrawers() {
+      document.querySelectorAll('.drawer-backdrop').forEach(d => d.classList.remove('open'));
+    }
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+      if (res.status === 401 && !path.startsWith('/api/auth/')) {
+        showAuthGate();
+        throw new Error('Authentication required');
+      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Request failed');
+      return data;
+    }
+
+    let SSE_SOURCE = null;
+    function showAuthGate() {
+      if (SSE_SOURCE) { SSE_SOURCE.close(); SSE_SOURCE = null; }
+      document.getElementById('auth-gate').classList.add('open');
+      setTimeout(() => document.getElementById('auth-pass').focus(), 40);
+    }
+    function hideAuthGate() {
+      document.getElementById('auth-gate').classList.remove('open');
+      document.getElementById('auth-err').textContent = '';
+      document.getElementById('auth-pass').value = '';
+    }
+
+    async function submitLogin(ev) {
+      ev.preventDefault();
+      const btn = document.getElementById('auth-submit');
+      const err = document.getElementById('auth-err');
+      btn.disabled = true;
+      err.textContent = '';
+      try {
+        await api('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ password: document.getElementById('auth-pass').value }),
+        });
+        hideAuthGate();
+        await loadDashboard();
+        connectEvents();
+      } catch (e) {
+        err.textContent = e.message;
+        document.getElementById('auth-pass').select();
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function doLogout() {
+      try { await api('/api/auth/logout', { method: 'POST' }); } catch {}
+      showAuthGate();
+    }
+
+    function connectEvents() {
+      if (SSE_SOURCE) SSE_SOURCE.close();
+      const dot = document.getElementById('live-dot');
+      const lbl = document.getElementById('live-label');
+      SSE_SOURCE = new EventSource('/api/events');
+      SSE_SOURCE.onopen = () => {
+        dot.className = 'dot ok';
+        lbl.textContent = 'Live sync active';
+      };
+      SSE_SOURCE.addEventListener('update', () => {
+        loadDashboard();
+      });
+      SSE_SOURCE.onerror = () => {
+        dot.className = 'dot warn';
+        lbl.textContent = 'Reconnecting…';
+      };
+    }
+
+    async function changeAutoSync(val) {
+      try {
+        const secs = Number(val);
+        await api('/api/router/auto-sync', {
+          method: 'PUT',
+          body: JSON.stringify({ interval_secs: secs }),
+        });
+        toast(secs === 0 ? 'Auto-sync paused' : `Auto-sync set to every ${Math.round(secs / 60)} min`);
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
+    function tickCountdowns() {
+      const nowMs = Date.now();
+      document.querySelectorAll('[data-expires]').forEach(el => {
+        const iso = el.getAttribute('data-expires');
+        if (!iso) return;
+        const mins = Math.floor((new Date(iso).getTime() - nowMs) / 60000);
+        const pkg = el.getAttribute('data-pkg') || '–';
+        el.textContent = `${pkg} · ${fmtRemaining(mins)}`;
+      });
+    }
+
+    async function boot() {
+      try {
+        const st = await api('/api/auth/status');
+        if (st.auth_enabled && !st.authenticated) {
+          showAuthGate();
+          return;
+        }
+        await loadDashboard();
+        connectEvents();
+      } catch (e) {
+        toast('Startup error: ' + e.message);
+      }
+    }
+
+    async function loadDashboard() {
+      try {
+        STATE = await api('/api/dashboard');
+        renderAll();
+      } catch (e) {
+        toast('Could not load dashboard: ' + e.message);
+      }
+    }
+
+    function renderAll() {
+      const { kpis, router_configured, router_snapshot, whitelist_audit, auth_enabled, lan_exposed, auto_sync_secs } = STATE;
+
+      document.getElementById('btn-logout').style.display = auth_enabled ? 'inline' : 'none';
+      document.getElementById('lan-warn-banner').style.display = (lan_exposed && !auth_enabled) ? 'block' : 'none';
+      const syncSel = document.getElementById('auto-sync-sel');
+      if (syncSel && String(syncSel.value) !== String(auto_sync_secs)) {
+        syncSel.value = String(auto_sync_secs);
+      }
+
+      // Sidebar status & badges
+      const sbDot = document.getElementById('sb-dot');
+      const sbStatus = document.getElementById('sb-status');
+      const sbMeta = document.getElementById('sb-meta');
+      if (!router_configured) {
+        sbDot.className = 'dot warn';
+        sbStatus.textContent = 'Sync not configured';
+        sbMeta.textContent = 'Set ROUTER_PASS in .env';
+      } else if (router_snapshot && router_snapshot.ok) {
+        sbDot.className = 'dot ok';
+        sbStatus.textContent = 'ZLT X17U synced';
+        sbMeta.textContent = fmtDate(router_snapshot.synced_at);
+      } else if (router_snapshot && !router_snapshot.ok) {
+        sbDot.className = 'dot danger';
+        sbStatus.textContent = 'Sync error';
+        sbMeta.textContent = 'Check Router Audit tab';
+      } else {
+        sbDot.className = 'dot';
+        sbStatus.textContent = 'Ready to sync';
+        sbMeta.textContent = '192.168.1.1 (read-only)';
+      }
+
+      const custBadge = document.getElementById('nav-badge-customers');
+      if (kpis.expired_customers > 0) {
+        custBadge.textContent = kpis.expired_customers + ' exp';
+        custBadge.className = 'nav-count alert';
+      } else {
+        custBadge.textContent = String(STATE.customers.length);
+        custBadge.className = 'nav-count';
+      }
+
+      const routerBadge = document.getElementById('nav-badge-router');
+      if (whitelist_audit) {
+        const issues = whitelist_audit.expired_but_enabled.length +
+          whitelist_audit.walkin_expired_occupying_slot.length +
+          whitelist_audit.active_but_not_enabled.length;
+        routerBadge.textContent = issues > 0 ? String(issues) : 'OK';
+        routerBadge.className = issues > 0 ? 'nav-count alert' : 'nav-count';
+      } else {
+        routerBadge.textContent = '–';
+        routerBadge.className = 'nav-count';
+      }
+
+      // Metrics Strip
+      document.getElementById('m-active').textContent = `${kpis.active_customers} active`;
+      document.getElementById('m-exp-tag').innerHTML = kpis.expired_customers > 0
+        ? `<span style="color:var(--danger);font-weight:600;">${kpis.expired_customers} overdue</span>`
+        : `<span style="color:var(--ok);">All current</span>`;
+      document.getElementById('m-active-sub').textContent =
+        `${kpis.expiring_soon} expiring <24h · ${kpis.regular_count} regulars, ${kpis.walkin_count} walk-ins`;
+
+      // Segmented 32-slot bar
+      const limit = Math.max(1, kpis.whitelist_slot_limit);
+      const totalSlots = kpis.router_slots_used !== null ? kpis.router_slots_used : kpis.db_tracked_slots;
+      document.getElementById('m-slots').textContent = `${totalSlots} / ${limit}`;
+      document.getElementById('m-slot-src').textContent = kpis.router_slots_used !== null ? 'live router' : 'local DB';
+      const activeReg = STATE.customers.filter(c => c.customer_type === 'regular' && (c.status === 'active' || c.status === 'expiring_soon')).length;
+      const activeWk = STATE.customers.filter(c => c.customer_type === 'walk_in' && (c.status === 'active' || c.status === 'expiring_soon')).length;
+      const expCount = STATE.customers.filter(c => c.status === 'expired').length;
+      const untracked = Math.max(0, totalSlots - (activeReg + activeWk + expCount));
+      document.getElementById('m-slot-bar').innerHTML = [
+        activeReg ? `<div class="seg-regular" style="width:${(activeReg/limit)*100}%"></div>` : '',
+        activeWk ? `<div class="seg-walkin" style="width:${(activeWk/limit)*100}%"></div>` : '',
+        expCount ? `<div class="seg-expired" style="width:${(expCount/limit)*100}%"></div>` : '',
+        untracked ? `<div class="seg-other" style="width:${(untracked/limit)*100}%"></div>` : '',
+      ].join('');
+      const freeSlots = Math.max(0, limit - totalSlots);
+      document.getElementById('m-slots-sub').textContent = freeSlots === 0
+        ? 'Cap reached — delete expired walk-ins'
+        : `${freeSlots} slots free (${activeReg} reg · ${activeWk} walk-in)`;
+
+      // Profit
+      const profEl = document.getElementById('m-profit');
+      profEl.textContent = ugx(kpis.month_net_profit_ugx);
+      profEl.style.color = kpis.month_net_profit_ugx >= 0 ? 'var(--ok)' : 'var(--ink)';
+      const revPct = Math.min(100, Math.round((kpis.month_gross_sales_ugx / Math.max(1, kpis.revenue_target_ugx)) * 100));
+      document.getElementById('m-rev-pct').textContent = `${revPct}% of target`;
+      const revBar = document.getElementById('m-rev-bar');
+      revBar.style.width = revPct + '%';
+      revBar.className = 'mini-fill ' + (revPct >= 100 ? 'ok' : '');
+      document.getElementById('m-profit-sub').textContent =
+        `Sales ${ugx(kpis.month_gross_sales_ugx)} · Costs ${ugx(kpis.month_airtel_cost_ugx + kpis.month_other_expenses_ugx)}`;
+
+      // Data Burn
+      document.getElementById('m-day-lbl').textContent = `Day ${kpis.day_of_month} / 30`;
+      const gb = kpis.latest_recorded_gb;
+      document.getElementById('m-gb').textContent = gb !== null ? `${gb.toFixed(1)} GB` : 'No reading';
+      const gbPct = gb !== null ? Math.min(100, Math.round((gb / Math.max(1, kpis.target_budget_gb)) * 100)) : 0;
+      const gbBar = document.getElementById('m-gb-bar');
+      gbBar.style.width = gbPct + '%';
+      gbBar.className = 'mini-fill ' + (gb !== null && gb > kpis.expected_pace_gb * 1.15 ? 'warn' : 'ok');
+      document.getElementById('m-gb-sub').textContent =
+        `Pace target: ${kpis.expected_pace_gb.toFixed(0)} GB of ${kpis.target_budget_gb.toFixed(0)} GB`;
+
+      renderCustomers();
+      renderRouterAudit();
+      renderFinance();
+      if (!window.__settingsDirty) renderSettingsForm();
+    }
+
+    function renderCustomers() {
+      const q = (document.getElementById('cust-search').value || '').toLowerCase().trim();
+      const rows = STATE.customers.filter(c => {
+        if (ACTIVE_FILTER === 'needs_action' && !(c.status === 'expired' || c.status === 'expiring_soon')) return false;
+        if (ACTIVE_FILTER === 'active' && !(c.status === 'active' || c.status === 'expiring_soon')) return false;
+        if (ACTIVE_FILTER === 'regular' && c.customer_type !== 'regular') return false;
+        if (ACTIVE_FILTER === 'walk_in' && c.customer_type !== 'walk_in') return false;
+        if (q) {
+          const hay = `${c.name} ${c.phone} ${c.mac} ${c.suggested_remark} ${c.notes}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const tbody = document.getElementById('customers-tbody');
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="6"><div class="empty">
+          <p>${STATE.customers.length ? 'No customers match your filter.' : 'No customers in your register yet.'}</p>
+          ${!STATE.customers.length ? '<button class="primary" onclick="openCustomerDrawer()">+ Record First Sale</button>' : ''}
+        </div></td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = rows.map(c => {
+        const rowCls = c.status === 'expired' ? 'row-expired' : c.status === 'expiring_soon' ? 'row-soon' : '';
+        const dotCls = c.status === 'expired' ? 'danger' : c.status === 'expiring_soon' ? 'warn' : c.status === 'active' ? 'ok' : '';
+        const statusCls = c.status === 'expired' ? 'danger' : c.status === 'expiring_soon' ? 'warn' : c.status === 'active' ? 'ok' : 'muted';
+        const statusLabel = c.status === 'expired' ? 'Expired' : c.status === 'expiring_soon' ? 'Expiring soon' : c.status === 'active' ? 'Active' : 'Unpaid';
+        const policyHtml = c.customer_type === 'regular'
+          ? `<div class="policy-note"><strong>Regular</strong><br/>Toggle OFF on expiry</div>`
+          : `<div class="policy-note"><strong>Walk-in</strong><br/>Delete slot on expiry</div>`;
+        const waBtn = c.whatsapp_url
+          ? `<a class="btn xs ghost" target="_blank" rel="noopener" href="${esc(c.whatsapp_url)}" title="Send WhatsApp renewal reminder">WhatsApp</a>`
+          : '';
+        return `
+          <tr class="${rowCls}">
+            <td>
+              <div style="font-weight:600;color:var(--ink);">${esc(c.name)}</div>
+              <div class="muted" style="font-size:12px;">${esc(c.phone || (c.notes || 'No phone'))}</div>
+            </td>
+            <td><span class="mono">${esc(c.mac)}</span></td>
+            <td>
+              <div class="status-tag ${statusCls}"><span class="dot ${dotCls}"></span>${statusLabel}</div>
+              <div class="muted num" style="font-size:12px;" data-expires="${esc(c.expires_at || '')}" data-pkg="${esc(c.current_package_label || '–')}">${esc(c.current_package_label || '–')} · ${esc(fmtRemaining(c.minutes_remaining))}</div>
+            </td>
+            <td>
+              <button class="copy-chip" onclick="copyInline(this, '${esc(c.suggested_remark)}')" title="Copy router Remarks tag">
+                <span>${esc(c.suggested_remark)}</span>
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </td>
+            <td>${policyHtml}</td>
+            <td style="text-align:right;white-space:nowrap;">
+              <button class="xs" onclick="openRenewDrawer('${esc(c.id)}')">Renew</button>
+              <button class="xs ghost" onclick="openCustomerDrawer('${esc(c.id)}')">Edit</button>
+              ${waBtn}
+              <button class="xs danger-ghost" onclick="confirmDeleteCustomer(this, '${esc(c.id)}')">Remove</button>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    function signalBars(rssiStr) {
+      const rssi = parseInt(rssiStr, 10);
+      if (isNaN(rssi)) return '';
+      const level = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -75 ? 2 : 1;
+      const cls = level <= 1 ? 'poor' : level === 2 ? 'weak' : '';
+      return `<span class="sig-bars ${cls}" title="${rssi} dBm">` +
+        [4, 7, 10, 12].map((h, i) => `<span style="height:${h}px" class="${i < level ? 'on' : ''}"></span>`).join('') +
+        `</span>`;
+    }
+
+    function renderRouterAudit() {
+      const snap = STATE.router_snapshot;
+      const audit = STATE.whitelist_audit;
+      const banner = document.getElementById('router-banner');
+      const alerts = document.getElementById('audit-alerts');
+
+      if (!snap) {
+        banner.className = 'callout info';
+        banner.innerHTML = `<div class="callout-head">${STATE.router_configured ? 'ZLT X17U ready to sync' : 'Configure router credentials first'}</div>
+          <div class="muted" style="font-size:12.5px;margin-top:3px;">${STATE.router_configured
+            ? 'Sign out of 192.168.1.1 in any browser tab, then click <b>Sync Router</b> in the top bar.'
+            : 'Copy <code>.env.example</code> to <code>.env</code>, enter <code>ROUTER_USER</code> and <code>ROUTER_PASS</code>, and restart the server.'}</div>`;
+        alerts.innerHTML = '';
+        document.getElementById('online-tbody').innerHTML = '<tr><td colspan="3" class="empty">Not synced yet.</td></tr>';
+        document.getElementById('wl-tbody').innerHTML = '<tr><td colspan="3" class="empty">Not synced yet.</td></tr>';
+        return;
+      }
+
+      if (!snap.ok) {
+        banner.className = 'callout danger';
+        banner.innerHTML = `<div class="callout-head">Sync failed · ${fmtDate(snap.synced_at)}</div>
+          <div style="font-size:12.5px;margin-top:3px;color:var(--danger);">${esc(snap.error)}</div>`;
+        alerts.innerHTML = '';
+        return;
+      }
+
+      banner.className = 'callout ok';
+      banner.innerHTML = `<div class="callout-head">
+          <span>ZLT X17U synced · ${fmtDate(snap.synced_at)}</span>
+          <span class="mono" style="font-weight:500;">${esc(snap.whitelist_mode)} · ${snap.whitelist_count}/32 slots · ${snap.apn_total_gb.toFixed(2)} GB APN total</span>
+        </div>`;
+
+      let html = '';
+      if (audit) {
+        if (audit.expired_but_enabled.length) {
+          html += `<div class="callout danger"><div class="callout-head">Expired in register, still enabled in router (${audit.expired_but_enabled.length})</div><ul class="callout-list">` +
+            audit.expired_but_enabled.map(i => `<li><span><b>${esc(i.customer_name)}</b> <span class="mono muted">${esc(i.mac)}</span></span><span class="muted">${esc(i.suggested_action)}</span></li>`).join('') + `</ul></div>`;
+        }
+        if (audit.walkin_expired_occupying_slot.length) {
+          html += `<div class="callout warn"><div class="callout-head">Expired walk-ins occupying whitelist slots (${audit.walkin_expired_occupying_slot.length})</div><ul class="callout-list">` +
+            audit.walkin_expired_occupying_slot.map(i => `<li><span><b>${esc(i.customer_name)}</b> <span class="mono muted">${esc(i.mac)}</span></span><span class="muted">${esc(i.suggested_action)}</span></li>`).join('') + `</ul></div>`;
+        }
+        if (audit.active_but_not_enabled.length) {
+          html += `<div class="callout info"><div class="callout-head">Paid customers not enabled in router (${audit.active_but_not_enabled.length})</div><ul class="callout-list">` +
+            audit.active_but_not_enabled.map(i => `<li><span><b>${esc(i.customer_name)}</b> <span class="mono muted">${esc(i.mac)}</span></span><span class="muted">${esc(i.suggested_action)}</span></li>`).join('') + `</ul></div>`;
+        }
+        if (audit.unknown_router_slots.length) {
+          html += `<div class="callout warn"><div class="callout-head">Untracked router slots (${audit.unknown_router_slots.length})</div>
+            <div class="muted" style="font-size:12.5px;margin-top:3px;">Click <b>Import</b> in the Router Whitelist table below for active customers, or remove old entries inside 192.168.1.1 to free up your 32-slot cap.</div></div>`;
+        }
+      }
+      alerts.innerHTML = html;
+
+      const custByMac = new Map(STATE.customers.map(c => [c.mac.toUpperCase(), c]));
+      document.getElementById('online-count').textContent = String(snap.connected_devices.length);
+      document.getElementById('online-tbody').innerHTML = snap.connected_devices.length
+        ? snap.connected_devices.map(d => {
+            const c = custByMac.get(d.mac.toUpperCase());
+            const title = c ? `<b>${esc(c.name)}</b>` : `<span class="muted">${esc(d.hostname || 'Unregistered device')}</span>`;
+            const sub = c ? `${esc(d.hostname || '')} · ${esc(d.mac)}` : esc(d.mac);
+            const link = d.txrate ? `${signalBars(d.rssi)}<span class="num">${esc(d.txrate)}/${esc(d.rxrate)} Mbps</span>` : '<span class="muted">–</span>';
+            return `<tr>
+              <td><div>${title}</div><div class="mono muted">${sub}</div></td>
+              <td><div style="font-weight:500;">${esc(d.band)}</div><div class="mono muted">${esc(d.ip)}</div></td>
+              <td>${link}</td>
+            </tr>`;
+          }).join('')
+        : '<tr><td colspan="3" class="empty">No active clients connected.</td></tr>';
+
+      renderWhitelistTable();
+    }
+
+    function renderWhitelistTable() {
+      const snap = STATE.router_snapshot;
+      if (!snap || !snap.ok) return;
+      const q = (document.getElementById('wl-search').value || '').toLowerCase().trim();
+      const custByMac = new Map(STATE.customers.map(c => [c.mac.toUpperCase(), c]));
+      document.getElementById('wl-count').textContent = `${snap.whitelist_count} / 32`;
+
+      const filtered = snap.whitelist_rules
+        .map((r, idx) => ({ r, idx }))
+        .filter(({ r }) => !q || `${r.mac} ${r.remark}`.toLowerCase().includes(q));
+
+      document.getElementById('wl-tbody').innerHTML = filtered.length
+        ? filtered.map(({ r, idx }) => {
+            const c = custByMac.get(r.mac.toUpperCase());
+            const stateHtml = r.enable_rule
+              ? `<span class="status-tag ok"><span class="dot ok"></span>On</span>`
+              : `<span class="status-tag muted"><span class="dot"></span>Off</span>`;
+            const rightHtml = c
+              ? `<span class="status-tag ${c.status === 'expired' ? 'danger' : 'ok'}">${esc(c.name)}</span>`
+              : `<button class="xs" onclick="importFromRouter(${idx})">Import</button>`;
+            return `<tr>
+              <td>${stateHtml}</td>
+              <td><div class="mono">${esc(r.mac)}</div><div class="muted" style="font-size:12px;">${esc(r.remark || 'No remark')}</div></td>
+              <td style="text-align:right;">${rightHtml}</td>
+            </tr>`;
+          }).join('')
+        : '<tr><td colspan="3" class="empty">No matching whitelist rules.</td></tr>';
+    }
+
+    function renderFinance() {
+      const { kpis, package_breakdown, expenses, bandwidth_logs, recent_sales } = STATE;
+      const margin = kpis.month_gross_sales_ugx > 0
+        ? Math.round((kpis.month_net_profit_ugx / kpis.month_gross_sales_ugx) * 100)
+        : 0;
+
+      document.getElementById('profit-waterfall').innerHTML = `
+        <div class="wf-row"><span>Gross Package Sales</span><span class="num" style="font-weight:600;">${ugx(kpis.month_gross_sales_ugx)}</span></div>
+        <div class="wf-row"><span class="muted">Airtel Smart Connect Plan</span><span class="num muted">− ${ugx(kpis.month_airtel_cost_ugx)}</span></div>
+        <div class="wf-row"><span class="muted">Other Operating Expenses</span><span class="num muted">− ${ugx(kpis.month_other_expenses_ugx)}</span></div>
+        <div class="wf-row total">
+          <span>Estimated Net Profit ${kpis.month_gross_sales_ugx > 0 ? `<span class="muted" style="font-size:12px;font-weight:500;">(${margin}% margin)</span>` : ''}</span>
+          <span class="num" style="color:${kpis.month_net_profit_ugx >= 0 ? 'var(--ok)' : 'var(--danger)'}">${ugx(kpis.month_net_profit_ugx)}</span>
+        </div>`;
+
+      document.getElementById('pkg-mix-tbody').innerHTML = package_breakdown.length
+        ? package_breakdown.map(p => `<tr><td>${esc(p.label)}</td><td class="num">${p.count}</td><td class="num" style="text-align:right;font-weight:600;">${ugx(p.total_ugx)}</td></tr>`).join('')
+        : '<tr><td colspan="3" class="muted" style="padding:14px;">No sales recorded this month yet.</td></tr>';
+
+      renderBandwidthChart(bandwidth_logs, kpis);
+
+      document.getElementById('bw-tbody').innerHTML = bandwidth_logs.length
+        ? bandwidth_logs.map(b => `<tr>
+            <td class="muted num">${fmtDate(b.recorded_at)}</td>
+            <td>${b.source === 'router_apn' ? 'Router APN' : 'My Airtel'}</td>
+            <td class="num" style="font-weight:600;">${Number(b.total_gb).toFixed(2)} GB</td>
+            <td class="muted">${esc(b.note || '–')}</td>
+          </tr>`).join('')
+        : '<tr><td colspan="4" class="muted" style="padding:14px;">No bandwidth readings logged yet.</td></tr>';
+
+      document.getElementById('expenses-tbody').innerHTML = expenses.length
+        ? expenses.map(e => `<tr>
+            <td class="muted num">${fmtDate(e.incurred_at)}</td>
+            <td>${esc(e.category)}</td>
+            <td>${esc(e.description)}</td>
+            <td class="num" style="text-align:right;font-weight:500;">${ugx(e.amount_ugx)}</td>
+            <td style="text-align:right;"><button class="xs danger-ghost" onclick="confirmDeleteExpense(this, '${esc(e.id)}')">Remove</button></td>
+          </tr>`).join('')
+        : '<tr><td colspan="5" class="muted" style="padding:14px;">No non-Airtel expenses logged yet.</td></tr>';
+
+      document.getElementById('sales-tbody').innerHTML = recent_sales.length
+        ? recent_sales.slice(0, 20).map(s => `<tr>
+            <td class="muted num">${fmtDate(s.paid_at)}</td>
+            <td><div style="font-weight:500;">${esc(s.customer_name)}</div><div class="muted" style="font-size:11.5px;">${esc(s.payment_method)}</div></td>
+            <td>${esc(s.package_label)}</td>
+            <td class="num" style="text-align:right;font-weight:600;">${ugx(s.amount_ugx)}</td>
+          </tr>`).join('')
+        : '<tr><td colspan="4" class="muted" style="padding:14px;">No sales logged yet.</td></tr>';
+    }
+
+    function renderBandwidthChart(logs, kpis) {
+      const wrap = document.getElementById('bw-chart-wrap');
+      const W = 440, H = 120, padL = 34, padR = 12, padT = 10, padB = 22;
+      const maxGb = Math.max(kpis.target_budget_gb, ...logs.map(l => l.total_gb), 100);
+      const xForDay = d => padL + ((Math.max(1, Math.min(30, d)) - 1) / 29) * (W - padL - padR);
+      const yForGb = g => padT + (1 - Math.min(g, maxGb) / maxGb) * (H - padT - padB);
+
+      const paceX1 = xForDay(1), paceY1 = yForGb(0);
+      const paceX2 = xForDay(30), paceY2 = yForGb(kpis.target_budget_gb);
+      const todayX = xForDay(kpis.day_of_month);
+
+      const pts = [...logs].reverse().map(l => {
+        const day = new Date(l.recorded_at).getDate();
+        return { x: xForDay(day), y: yForGb(l.total_gb), gb: l.total_gb };
+      });
+      const poly = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+      wrap.innerHTML = `
+        <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:#fafbfc;border:1px solid var(--border);border-radius:6px;">
+          <line x1="${padL}" y1="${yForGb(kpis.target_budget_gb)}" x2="${W - padR}" y2="${yForGb(kpis.target_budget_gb)}" stroke="#e5e7eb" stroke-dasharray="3 3"/>
+          <line x1="${paceX1}" y1="${paceY1}" x2="${paceX2}" y2="${paceY2}" stroke="#9ca3af" stroke-width="1.4" stroke-dasharray="4 3"/>
+          <line x1="${todayX}" y1="${padT}" x2="${todayX}" y2="${H - padB}" stroke="#d1d5db" stroke-width="1"/>
+          ${pts.length > 1 ? `<polyline fill="none" stroke="#111827" stroke-width="2" points="${poly}"/>` : ''}
+          ${pts.map(p => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2" fill="#d91e2a"><title>${p.gb.toFixed(1)} GB</title></circle>`).join('')}
+          <text x="${padL - 4}" y="${padT + 4}" text-anchor="end" font-size="9.5" fill="#6b7280">${Math.round(maxGb)}</text>
+          <text x="${padL - 4}" y="${H - padB}" text-anchor="end" font-size="9.5" fill="#6b7280">0</text>
+          <text x="${xForDay(1)}" y="${H - 6}" text-anchor="start" font-size="9.5" fill="#6b7280">Day 1</text>
+          <text x="${xForDay(15)}" y="${H - 6}" text-anchor="middle" font-size="9.5" fill="#6b7280">Day 15</text>
+          <text x="${xForDay(30)}" y="${H - 6}" text-anchor="end" font-size="9.5" fill="#6b7280">Day 30 (${Math.round(kpis.target_budget_gb)} GB)</text>
+        </svg>`;
+    }
+
+    /* Drawer helpers */
+    function renderPkgTiles(containerId, hiddenId, selectedCode, onSelect) {
+      const pkgs = STATE.settings.packages;
+      document.getElementById(containerId).innerHTML = pkgs.map(p => `
+        <button type="button" class="pkg-tile ${selectedCode === p.code ? 'selected' : ''}" data-code="${esc(p.code)}" onclick="${onSelect}('${esc(p.code)}')">
+          <span class="pkg-tile-name">${esc(p.label)}</span>
+          <span class="pkg-tile-price num">${ugx(p.price_ugx)}</span>
+          <span class="pkg-tile-meta">${p.duration_hours} hrs · ${p.default_customer_type === 'regular' ? 'Regular' : 'Walk-in'}</span>
+        </button>`).join('');
+      document.getElementById(hiddenId).value = selectedCode || '';
+    }
+
+    function openCustomerDrawer(editId = null, prefill = null) {
+      closeDrawers();
+      const form = document.getElementById('form-customer');
+      form.reset();
+      document.getElementById('cd-id').value = editId || '';
+      document.getElementById('cd-mac-state').textContent = '';
+
+      const isEdit = Boolean(editId);
+      document.getElementById('cd-title').textContent = isEdit ? 'Edit Customer' : (prefill ? 'Import Router Device' : 'New Customer & Sale');
+      document.getElementById('cd-submit').textContent = isEdit ? 'Save Changes' : (prefill ? 'Import to Register' : 'Save & Activate');
+      document.getElementById('cd-pkg-section').style.display = isEdit ? 'none' : 'flex';
+      document.getElementById('cd-pay-row').style.display = isEdit ? 'none' : 'grid';
+
+      if (isEdit) {
+        const c = STATE.customers.find(x => x.id === editId);
+        if (!c) return;
+        document.getElementById('cd-name').value = c.name;
+        document.getElementById('cd-phone').value = c.phone || '';
+        document.getElementById('cd-mac').value = c.mac;
+        document.getElementById('cd-type').value = c.customer_type;
+        document.getElementById('cd-notes').value = c.notes || '';
+        if (c.expires_at) {
+          const d = new Date(c.expires_at);
+          d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+          document.getElementById('cd-expiry').value = d.toISOString().slice(0, 16);
+        }
+      } else {
+        const defaultCode = prefill ? '' : (STATE.settings.packages[0]?.code || '');
+        renderPkgTiles('cd-pkg-tiles', 'cd-pkg-code', defaultCode, 'selectNewPkg');
+        if (defaultCode) selectNewPkg(defaultCode);
+        if (prefill) {
+          document.getElementById('cd-mac').value = prefill.mac || '';
+          document.getElementById('cd-name').value = prefill.remark || ('Device ' + (prefill.mac || '').slice(-5));
+          document.getElementById('cd-type').value = 'regular';
+        }
+      }
+      formatMacInput(document.getElementById('cd-mac'));
+      updateRemarkPreview();
+      document.getElementById('drawer-customer').classList.add('open');
+      setTimeout(() => document.getElementById('cd-name').focus(), 60);
+    }
+
+    function selectNewPkg(code) {
+      const current = document.getElementById('cd-pkg-code').value;
+      const next = current === code ? '' : code;
+      renderPkgTiles('cd-pkg-tiles', 'cd-pkg-code', next, 'selectNewPkg');
+      const pkg = STATE.settings.packages.find(p => p.code === next);
+      document.getElementById('cd-pay-row').style.display = pkg ? 'grid' : 'none';
+      if (pkg) {
+        document.getElementById('cd-type').value = pkg.default_customer_type;
+        document.getElementById('cd-amount').value = pkg.price_ugx;
+      } else {
+        document.getElementById('cd-amount').value = '';
+      }
+      updateRemarkPreview();
+    }
+
+    function formatMacInput(input) {
+      const raw = input.value.replace(/[^0-9a-fA-F]/g, '').toUpperCase().slice(0, 12);
+      const formatted = raw.match(/.{1,2}/g)?.join(':') || '';
+      if (input.value.trim().length > 0 && raw.length === 12) input.value = formatted;
+      const st = document.getElementById('cd-mac-state');
+      if (!raw.length) st.textContent = '';
+      else if (raw.length === 12) { st.textContent = 'Valid MAC ✓'; st.style.color = 'var(--ok)'; }
+      else { st.textContent = `${raw.length}/12 hex chars`; st.style.color = 'var(--muted)'; }
+    }
+
+    function updateRemarkPreview() {
+      const name = (document.getElementById('cd-name').value || 'User').trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9]/g, '').slice(0, 10) || 'User';
+      const code = document.getElementById('cd-pkg-code').value;
+      const prefix = code === 'monthly' ? 'M' : code === 'weekly' ? 'W' : (code || (document.getElementById('cd-type').value === 'regular' ? 'REG' : 'WK'));
+      let exp = null;
+      const overrideVal = document.getElementById('cd-expiry').value;
+      if (code) {
+        const pkg = STATE.settings.packages.find(p => p.code === code);
+        if (pkg) exp = new Date(Date.now() + pkg.duration_hours * 3600000);
+      } else if (overrideVal) {
+        exp = new Date(overrideVal);
+      }
+      let expStr = 'NoExp';
+      if (exp && !isNaN(exp)) {
+        const day = String(exp.getDate()).padStart(2, '0');
+        const mon = exp.toLocaleString('en-US', { month: 'short' });
+        if (code === '4h' || code === '12h') {
+          const hh = String(exp.getHours()).padStart(2, '0');
+          const mm = String(exp.getMinutes()).padStart(2, '0');
+          expStr = `${day}${mon}-${hh}${mm}`;
+        } else {
+          expStr = `${day}${mon}`;
+        }
+      }
+      document.getElementById('cd-remark-preview').textContent = `${prefix}-${name}-${expStr}`;
+    }
+
+    async function submitCustomerForm(ev) {
+      ev.preventDefault();
+      const id = document.getElementById('cd-id').value;
+      const expRaw = document.getElementById('cd-expiry').value;
+      const expIso = expRaw ? new Date(expRaw).toISOString() : null;
+      const pkgCode = document.getElementById('cd-pkg-code').value || null;
+      const amtRaw = document.getElementById('cd-amount').value;
+      const body = {
+        name: document.getElementById('cd-name').value,
+        phone: document.getElementById('cd-phone').value,
+        mac: document.getElementById('cd-mac').value,
+        customer_type: document.getElementById('cd-type').value,
+        notes: document.getElementById('cd-notes').value,
+        package_code: id ? null : pkgCode,
+        payment_method: document.getElementById('cd-pay').value,
+        custom_amount_ugx: amtRaw ? Number(amtRaw) : null,
+        expires_at: pkgCode ? null : expIso,
+      };
+      try {
+        if (id) {
+          await api('/api/customers/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify(body) });
+          toast('Customer updated');
+        } else {
+          await api('/api/customers', { method: 'POST', body: JSON.stringify(body) });
+          toast(pkgCode ? 'Customer saved & activated' : 'Customer imported to register');
+        }
+        closeDrawers();
+        await loadDashboard();
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
+    function importFromRouter(ruleIdx) {
+      const rule = STATE.router_snapshot?.whitelist_rules?.[ruleIdx];
+      if (!rule) return;
+      openCustomerDrawer(null, rule);
+    }
+
+    function openRenewDrawer(custId) {
+      const c = STATE.customers.find(x => x.id === custId);
+      if (!c) return;
+      closeDrawers();
+      document.getElementById('rn-id').value = c.id;
+      document.getElementById('rn-name').textContent = c.name;
+      document.getElementById('rn-mac').textContent = c.mac;
+      const st = document.getElementById('rn-status');
+      st.textContent = fmtRemaining(c.minutes_remaining);
+      st.className = 'status-tag ' + (c.status === 'expired' ? 'danger' : 'ok');
+
+      const code = c.current_package_code || STATE.settings.packages[0]?.code || '';
+      selectRenewPkg(code);
+      document.getElementById('drawer-renew').classList.add('open');
+    }
+
+    function selectRenewPkg(code) {
+      renderPkgTiles('rn-pkg-tiles', 'rn-pkg-code', code, 'selectRenewPkg');
+      const pkg = STATE.settings.packages.find(p => p.code === code);
+      if (pkg) document.getElementById('rn-amount').value = pkg.price_ugx;
+    }
+
+    async function submitRenew(ev) {
+      ev.preventDefault();
+      try {
+        await api('/api/sales', {
+          method: 'POST',
+          body: JSON.stringify({
+            customer_id: document.getElementById('rn-id').value,
+            package_code: document.getElementById('rn-pkg-code').value,
+            custom_amount_ugx: Number(document.getElementById('rn-amount').value),
+            payment_method: document.getElementById('rn-pay').value,
+            extend_existing: document.getElementById('rn-extend').checked,
+          }),
+        });
+        closeDrawers();
+        toast('Renewal recorded');
+        await loadDashboard();
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
+    /* Two-click inline delete confirmation (no native alert/confirm) */
+    async function confirmDeleteCustomer(btn, id) {
+      if (!btn.classList.contains('confirming')) {
+        btn.classList.add('confirming');
+        btn.textContent = 'Confirm?';
+        clearTimeout(CONFIRM_TIMERS.get(id));
+        CONFIRM_TIMERS.set(id, setTimeout(() => { btn.classList.remove('confirming'); btn.textContent = 'Remove'; }, 3000));
+        return;
+      }
+      try {
+        await api('/api/customers/' + encodeURIComponent(id), { method: 'DELETE' });
+        toast('Customer removed (sales kept)');
+        await loadDashboard();
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
+    async function confirmDeleteExpense(btn, id) {
+      if (!btn.classList.contains('confirming')) {
+        btn.classList.add('confirming');
+        btn.textContent = 'Confirm?';
+        setTimeout(() => { btn.classList.remove('confirming'); btn.textContent = 'Remove'; }, 3000);
+        return;
+      }
+      try {
+        await api('/api/expenses/' + encodeURIComponent(id), { method: 'DELETE' });
+        toast('Expense removed');
+        await loadDashboard();
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
+    function openExpenseDrawer() {
+      closeDrawers();
+      document.getElementById('form-expense').reset();
+      document.getElementById('drawer-expense').classList.add('open');
+      setTimeout(() => document.getElementById('ex-desc').focus(), 60);
+    }
+
+    async function submitExpense(ev) {
+      ev.preventDefault();
+      try {
+        await api('/api/expenses', {
+          method: 'POST',
+          body: JSON.stringify({
+            category: document.getElementById('ex-cat').value,
+            description: document.getElementById('ex-desc').value,
+            amount_ugx: Number(document.getElementById('ex-amt').value),
+          }),
+        });
+        closeDrawers();
+        toast('Expense logged');
+        await loadDashboard();
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
+    function openBandwidthDrawer() {
+      closeDrawers();
+      document.getElementById('form-bw').reset();
+      document.getElementById('drawer-bw').classList.add('open');
+      setTimeout(() => document.getElementById('bw-gb').focus(), 60);
+    }
+
+    async function submitBandwidth(ev) {
+      ev.preventDefault();
+      try {
+        await api('/api/bandwidth', {
+          method: 'POST',
+          body: JSON.stringify({
+            total_gb: Number(document.getElementById('bw-gb').value),
+            note: document.getElementById('bw-note').value,
+          }),
+        });
+        closeDrawers();
+        toast('Bandwidth reading logged');
+        await loadDashboard();
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
+    /* Settings */
+    function markSettingsDirty() {
+      window.__settingsDirty = true;
+      document.getElementById('settings-dirty').style.display = 'inline';
+    }
+
+    function renderSettingsForm() {
+      const s = STATE.settings;
+      document.getElementById('s-airtel').value = s.airtel_monthly_cost_ugx;
+      document.getElementById('s-rev-target').value = s.monthly_revenue_target_ugx;
+      document.getElementById('s-gb-allow').value = s.monthly_allowance_gb;
+      document.getElementById('s-gb-pct').value = s.target_usage_pct;
+      document.getElementById('s-wl-cap').value = s.whitelist_slot_limit;
+      document.getElementById('s-wa-cc').value = s.whatsapp_country_code;
+
+      document.getElementById('settings-pkgs').innerHTML = s.packages.map((p, i) => `
+        <div class="field-grid" style="padding-bottom:10px;border-bottom:1px solid #f0f2f5;">
+          <div class="field"><label>Label</label><input data-p="${i}" data-f="label" value="${esc(p.label)}" /></div>
+          <div class="field"><label>Price (UGX)</label><input data-p="${i}" data-f="price_ugx" type="number" class="num" value="${p.price_ugx}" /></div>
+          <div class="field"><label>Duration (hrs)</label><input data-p="${i}" data-f="duration_hours" type="number" class="num" value="${p.duration_hours}" /></div>
+          <div class="field"><label>Default Slot Rule</label>
+            <select data-p="${i}" data-f="default_customer_type">
+              <option value="regular" ${p.default_customer_type === 'regular' ? 'selected' : ''}>Regular (Keep slot)</option>
+              <option value="walk_in" ${p.default_customer_type === 'walk_in' ? 'selected' : ''}>Walk-in (Delete slot)</option>
+            </select>
+          </div>
+          <input type="hidden" data-p="${i}" data-f="code" value="${esc(p.code)}" />
+        </div>`).join('');
+    }
+
+    async function saveSettings() {
+      const pkgs = STATE.settings.packages.map((_, i) => {
+        const g = f => document.querySelector(`[data-p="${i}"][data-f="${f}"]`).value;
+        return {
+          code: g('code'),
+          label: g('label'),
+          price_ugx: Number(g('price_ugx')),
+          duration_hours: Number(g('duration_hours')),
+          default_customer_type: g('default_customer_type'),
+        };
+      });
+      try {
+        await api('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({
+            airtel_monthly_cost_ugx: Number(document.getElementById('s-airtel').value),
+            monthly_revenue_target_ugx: Number(document.getElementById('s-rev-target').value),
+            monthly_allowance_gb: Number(document.getElementById('s-gb-allow').value),
+            target_usage_pct: Number(document.getElementById('s-gb-pct').value),
+            whitelist_slot_limit: Number(document.getElementById('s-wl-cap').value),
+            whatsapp_country_code: document.getElementById('s-wa-cc').value.trim(),
+            packages: pkgs,
+          }),
+        });
+        window.__settingsDirty = false;
+        document.getElementById('settings-dirty').style.display = 'none';
+        toast('Settings saved');
+        await loadDashboard();
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
+    async function syncRouter() {
+      const btn = document.getElementById('btn-sync');
+      const icon = document.getElementById('sync-icon');
+      btn.disabled = true;
+      icon.classList.add('spin');
+      try {
+        const snap = await api('/api/router/sync', { method: 'POST' });
+        if (snap.ok) {
+          toast(`Synced: ${snap.connected_devices.length} online, ${snap.whitelist_count}/32 slots`);
+        } else {
+          toast(snap.error || 'Router sync returned an error');
+        }
+        switchView('router');
+        await loadDashboard();
+      } catch (e) {
+        toast('Sync failed: ' + e.message);
+      } finally {
+        btn.disabled = false;
+        icon.classList.remove('spin');
+      }
+    }
+
+    /* Keyboard shortcuts: N = New Sale, / = Search, R = Sync Router, Esc = Close Drawer */
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { closeDrawers(); return; }
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'n' || e.key === 'N') { e.preventDefault(); openCustomerDrawer(); }
+      else if (e.key === '/') {
+        e.preventDefault();
+        switchView('customers');
+        document.getElementById('cust-search').focus();
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        syncRouter();
+      }
+    });
+
+    boot();
+    setInterval(tickCountdowns, 15000);
+  </script>
+</body>
+</html>
