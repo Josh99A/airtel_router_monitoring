@@ -879,6 +879,22 @@
               </table>
             </div>
           </div>
+
+          <div class="panel" style="margin-top:16px;border-color:#fecdd3;">
+            <div class="panel-head" style="background:#fffafb;">
+              <div class="panel-title" style="color:var(--danger);">Database Reset (Danger Zone)</div>
+              <a class="btn xs" href="/api/export/json">Download Backup JSON First</a>
+            </div>
+            <div class="panel-body">
+              <p class="muted" style="font-size:12.5px;margin-bottom:12px;">
+                Clears local records in <code>wifi_manager.redb</code>. This never changes settings on your ZLT X17U router. Always download a JSON backup first.
+              </p>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                <button type="button" onclick="openResetDrawer('data_only')">Reset Records (Keep Settings &amp; Protected MACs)</button>
+                <button type="button" class="confirming" onclick="openResetDrawer('full')">Full Reset (Wipe Everything)</button>
+              </div>
+            </div>
+          </div>
         </section>
       </main>
     </div>
@@ -1070,6 +1086,29 @@
       <div class="drawer-foot">
         <button type="button" onclick="closeDrawers()">Cancel</button>
         <button type="submit" form="form-bw" class="primary">Save Reading</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SLIDE-OVER DRAWER: RESET DATABASE -->
+  <div id="drawer-reset" class="drawer-backdrop" onclick="if(event.target===this) closeDrawers()">
+    <div class="drawer" role="dialog" aria-modal="true" style="max-width:400px;">
+      <div class="drawer-head">
+        <h2 id="rst-title" style="color:var(--danger);">Reset Database</h2>
+        <button class="ghost xs" onclick="closeDrawers()" aria-label="Close">✕</button>
+      </div>
+      <form id="form-reset" class="drawer-body" onsubmit="submitResetDb(event)">
+        <input type="hidden" id="rst-scope" />
+        <div id="rst-desc" class="callout danger" style="margin-bottom:0;font-size:12.5px;"></div>
+        <div class="field">
+          <label for="rst-confirm">Type <b>RESET</b> to confirm</label>
+          <input id="rst-confirm" class="mono" autocomplete="off" placeholder="RESET" oninput="onResetConfirmInput()" />
+        </div>
+        <a class="btn xs" href="/api/export/json" style="align-self:flex-start;">Download Backup JSON</a>
+      </form>
+      <div class="drawer-foot">
+        <button type="button" onclick="closeDrawers()">Cancel</button>
+        <button type="submit" form="form-reset" id="rst-submit" class="confirming" disabled>Reset Database</button>
       </div>
     </div>
   </div>
@@ -1799,6 +1838,46 @@
         else toast('Local test alert fired (configure Telegram in .env for phone push)');
       } catch (e) {
         toast('Error: ' + e.message);
+      }
+    }
+
+    function openResetDrawer(scope) {
+      closeDrawers();
+      document.getElementById('rst-scope').value = scope;
+      document.getElementById('rst-confirm').value = '';
+      document.getElementById('rst-submit').disabled = true;
+      const isFull = scope === 'full';
+      document.getElementById('rst-title').textContent = isFull ? 'Full Database Reset' : 'Reset Business Records';
+      document.getElementById('rst-desc').innerHTML = isFull
+        ? '<b>This permanently wipes everything</b> in <code>wifi_manager.redb</code>: all customers, sales, expenses, bandwidth logs, router history, alerts, package prices, and Protected MACs. Your ZLT X17U router itself is not modified.'
+        : '<b>This permanently clears</b> all customers, sales, expenses, bandwidth logs, router snapshots, write logs, and alerts. Your <b>package prices, targets, and Protected MACs</b> will be kept.';
+      document.getElementById('drawer-reset').classList.add('open');
+      setTimeout(() => document.getElementById('rst-confirm').focus(), 60);
+    }
+
+    function onResetConfirmInput() {
+      const ok = (document.getElementById('rst-confirm').value || '').trim().toUpperCase() === 'RESET';
+      document.getElementById('rst-submit').disabled = !ok;
+    }
+
+    async function submitResetDb(ev) {
+      ev.preventDefault();
+      const btn = document.getElementById('rst-submit');
+      btn.disabled = true;
+      try {
+        const scope = document.getElementById('rst-scope').value;
+        const confirm = document.getElementById('rst-confirm').value;
+        await api('/api/admin/reset-db', {
+          method: 'POST',
+          body: JSON.stringify({ scope, confirm }),
+        });
+        window.__settingsDirty = false;
+        closeDrawers();
+        toast(scope === 'full' ? 'Full database reset complete' : 'Records cleared (settings preserved)');
+        await loadDashboard();
+      } catch (e) {
+        toast('Reset failed: ' + e.message);
+        onResetConfirmInput();
       }
     }
 

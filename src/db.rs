@@ -367,4 +367,87 @@ impl Store {
         write_txn.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    /// Atomically clears database tables inside a single ACID transaction.
+    /// When `include_settings` is false, preserves `BusinessSettings` (package prices, targets, Protected MACs).
+    pub fn reset_database(&self, include_settings: bool) -> Result<(), String> {
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let _ = write_txn.delete_table(CUSTOMERS_TABLE);
+            let _ = write_txn.delete_table(SALES_TABLE);
+            let _ = write_txn.delete_table(EXPENSES_TABLE);
+            let _ = write_txn.delete_table(BANDWIDTH_TABLE);
+            let _ = write_txn.delete_table(SNAPSHOT_TABLE);
+            let _ = write_txn.delete_table(WRITE_LOGS_TABLE);
+            let _ = write_txn.delete_table(ALERT_STATE_TABLE);
+            let _ = write_txn.delete_table(ALERTS_TABLE);
+            let _ = write_txn.delete_table(META_TABLE);
+            if include_settings {
+                let _ = write_txn.delete_table(SETTINGS_TABLE);
+            }
+
+            // Re-open all tables so subsequent reads always succeed cleanly
+            let _ = write_txn.open_table(SETTINGS_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(CUSTOMERS_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(SALES_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(EXPENSES_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(BANDWIDTH_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(SNAPSHOT_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(WRITE_LOGS_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(ALERT_STATE_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(ALERTS_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(META_TABLE).map_err(|e| e.to_string())?;
+        }
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::CustomerType;
+    use uuid::Uuid;
+
+    #[test]
+    fn reset_database_respects_scope() {
+        let path = std::env::temp_dir().join(format!("wifi_reset_test_{}.redb", Uuid::new_v4()));
+        let store = Store::open(&path).expect("open temp db");
+
+        let mut settings = BusinessSettings::default();
+        settings.airtel_monthly_cost_ugx = 123_456;
+        settings.protected_macs = vec!["AA:BB:CC:DD:EE:FF".into()];
+        store.save_settings(&settings).unwrap();
+
+        let cust = Customer {
+            id: "c1".into(),
+            name: "Demo".into(),
+            phone: String::new(),
+            mac: "11:22:33:44:55:66".into(),
+            customer_type: CustomerType::Regular,
+            current_package_code: None,
+            current_package_label: None,
+            activated_at: None,
+            expires_at: None,
+            notes: String::new(),
+            created_at: Utc::now(),
+        };
+        store.upsert_customer(&cust).unwrap();
+        assert_eq!(store.list_customers().unwrap().len(), 1);
+
+        // 1. Data-only reset keeps settings & protected MACs
+        store.reset_database(false).unwrap();
+        assert!(store.list_customers().unwrap().is_empty());
+        let kept = store.get_settings().unwrap();
+        assert_eq!(kept.airtel_monthly_cost_ugx, 123_456);
+        assert_eq!(kept.protected_macs.len(), 1);
+
+        // 2. Full reset restores default settings
+        store.reset_database(true).unwrap();
+        let defaults = store.get_settings().unwrap();
+        assert_eq!(defaults.airtel_monthly_cost_ugx, 100_000);
+        assert!(defaults.protected_macs.is_empty());
+
+        let _ = std::fs::remove_file(path);
+    }
 }

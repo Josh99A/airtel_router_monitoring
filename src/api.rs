@@ -84,6 +84,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/router/conflicts/dismiss", post(dismiss_conflict))
         .route("/api/catchup/dismiss", post(dismiss_catchup))
         .route("/api/alerts/test", post(send_test_alert))
+        .route("/api/admin/reset-db", post(reset_database))
         .route("/api/export/json", get(export_json))
         .route("/api/export/sales.csv", get(export_sales_csv))
         .layer(middleware::from_fn_with_state(
@@ -1135,6 +1136,37 @@ async fn send_test_alert(
     )
     .await;
     Ok(Json(rec))
+}
+
+#[derive(Deserialize)]
+struct ResetDbReq {
+    /// "data_only" (keep BusinessSettings & Protected MACs) or "full" (wipe everything)
+    scope: String,
+    confirm: String,
+}
+
+async fn reset_database(
+    State(state): State<AppState>,
+    Json(req): Json<ResetDbReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if !req.confirm.trim().eq_ignore_ascii_case("RESET") {
+        return Err(bad_request("Type RESET to confirm database reset."));
+    }
+    let include_settings = match req.scope.as_str() {
+        "data_only" => false,
+        "full" => true,
+        _ => return Err(bad_request("Invalid scope (expected 'data_only' or 'full').")),
+    };
+    state
+        .store
+        .reset_database(include_settings)
+        .map_err(internal_err)?;
+    state.notify("reset");
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "scope": req.scope,
+        "settings_cleared": include_settings
+    })))
 }
 
 async fn export_json(
