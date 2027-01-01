@@ -565,6 +565,7 @@
 
         <!-- VIEW 1: CUSTOMERS -->
         <section id="view-customers" class="view active">
+          <div id="cust-sync-bar" class="callout info" style="display:none;margin-bottom:12px;"></div>
           <div class="panel">
             <div class="panel-head">
               <div class="seg-control" id="cust-filters" role="tablist">
@@ -586,7 +587,7 @@
                 <thead>
                   <tr>
                     <th>Customer</th>
-                    <th>Device MAC</th>
+                    <th>Device &amp; Router</th>
                     <th>Status &amp; Time Left</th>
                     <th>Router Remark</th>
                     <th>Slot Rule</th>
@@ -972,6 +973,11 @@
           <span class="muted">Suggested Router Remark</span>
           <span id="cd-remark-preview" class="mono" style="font-weight:600;">–</span>
         </div>
+
+        <label id="cd-push-wrap" class="check-row" style="display:none;">
+          <input id="cd-push-router" type="checkbox" checked />
+          <span><b>Enable on ZLT X17U router immediately</b><br/><span class="muted" style="font-size:12px;">Adds/enables this MAC and applies firewall rules in one step (auto-reclaims oldest expired walk-in if 32/32).</span></span>
+        </label>
       </form>
       <div class="drawer-foot">
         <button type="button" onclick="closeDrawers()">Cancel</button>
@@ -1022,6 +1028,11 @@
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
           <input id="rn-extend" type="checkbox" checked />
           Extend from current expiry if still active
+        </label>
+
+        <label id="rn-push-wrap" class="check-row" style="display:none;">
+          <input id="rn-push-router" type="checkbox" checked />
+          <span><b>Enable on ZLT X17U router immediately</b><br/><span class="muted" style="font-size:12px;">Updates the router Remark and enables access without opening 192.168.1.1.</span></span>
         </label>
       </form>
       <div class="drawer-foot">
@@ -1496,6 +1507,23 @@
     }
 
     function renderCustomers() {
+      // Inline pending-router-changes quick bar (eliminates tab switching!)
+      const syncBar = document.getElementById('cust-sync-bar');
+      const plan = STATE.write_plan;
+      if (STATE.router_configured && plan && plan.can_apply && plan.actions.length > 0) {
+        syncBar.style.display = 'block';
+        syncBar.innerHTML = `<div class="callout-head">
+          <span><b>${plan.actions.length}</b> router update(s) ready (${plan.current_slots} -> ${plan.projected_slots}/${plan.slot_limit} slots)</span>
+          <div style="display:flex;gap:6px;">
+            <button class="xs primary" onclick="quickApplyAllPlan(this)">Apply All to Router</button>
+            <button class="xs ghost" onclick="switchView('router')">Review Details</button>
+          </div>
+        </div>`;
+      } else {
+        syncBar.style.display = 'none';
+      }
+
+      const protectedSet = new Set((STATE.settings.protected_macs || []).map(m => m.toUpperCase()));
       const q = (document.getElementById('cust-search').value || '').toLowerCase().trim();
       const rows = STATE.customers.filter(c => {
         if (ACTIVE_FILTER === 'needs_action' && !(c.status === 'expired' || c.status === 'expiring_soon')) return false;
@@ -1523,6 +1551,31 @@
         const dotCls = c.status === 'expired' ? 'danger' : c.status === 'expiring_soon' ? 'warn' : c.status === 'active' ? 'ok' : '';
         const statusCls = c.status === 'expired' ? 'danger' : c.status === 'expiring_soon' ? 'warn' : c.status === 'active' ? 'ok' : 'muted';
         const statusLabel = c.status === 'expired' ? 'Expired' : c.status === 'expiring_soon' ? 'Expiring soon' : c.status === 'active' ? 'Active' : 'Unpaid';
+        const isProt = protectedSet.has(c.mac.toUpperCase());
+
+        // Live router state + Wi-Fi presence under MAC
+        const rStateHtml = c.router_state === 'enabled'
+          ? `<span class="status-tag ok" style="font-size:11.5px;"><span class="dot ok"></span>Router On${c.online_now ? ` · Online (${esc(c.online_band || 'Wi-Fi')})` : ''}</span>`
+          : c.router_state === 'disabled'
+            ? `<span class="status-tag muted" style="font-size:11.5px;"><span class="dot"></span>Router Off</span>`
+            : c.router_state === 'missing'
+              ? `<span class="status-tag warn" style="font-size:11.5px;"><span class="dot warn"></span>Not on router</span>`
+              : `<span class="muted" style="font-size:11.5px;">Router not synced</span>`;
+
+        // Direct 1-click router toggle / push / free-slot button right in the customer row!
+        let routerBtn = '';
+        if (STATE.router_configured) {
+          if (isProt) {
+            routerBtn = `<span class="muted" style="font-size:11.5px;margin-right:4px;" title="Protected owner device">Protected</span>`;
+          } else if (c.status === 'expired' && c.customer_type === 'walk_in' && (c.router_state === 'enabled' || c.router_state === 'disabled')) {
+            routerBtn = `<button class="xs danger-ghost" onclick="directCustomerAction(this, '${esc(c.id)}', 'delete', true)" title="Delete expired walk-in from ZLT X17U to free slot">Free Slot</button>`;
+          } else if (c.router_state === 'enabled') {
+            routerBtn = `<button class="xs ghost" onclick="directCustomerAction(this, '${esc(c.id)}', 'disable', true)" title="Disable this MAC on ZLT X17U">Cut Off</button>`;
+          } else if (c.status === 'active' || c.status === 'expiring_soon') {
+            routerBtn = `<button class="xs" style="color:var(--ok);border-color:#bbf7d0;" onclick="directCustomerAction(this, '${esc(c.id)}', 'add_or_enable', false)" title="Enable/add this MAC on ZLT X17U now">Enable</button>`;
+          }
+        }
+
         const policyHtml = c.customer_type === 'regular'
           ? `<div class="policy-note"><strong>Regular</strong><br/>Toggle OFF on expiry</div>`
           : `<div class="policy-note"><strong>Walk-in</strong><br/>Delete slot on expiry</div>`;
@@ -1535,7 +1588,10 @@
               <div style="font-weight:600;color:var(--ink);">${esc(c.name)}</div>
               <div class="muted" style="font-size:12px;">${esc(c.phone || (c.notes || 'No phone'))}</div>
             </td>
-            <td><span class="mono">${esc(c.mac)}</span></td>
+            <td>
+              <div class="mono">${esc(c.mac)}</div>
+              <div style="margin-top:2px;">${rStateHtml}</div>
+            </td>
             <td>
               <div class="status-tag ${statusCls}"><span class="dot ${dotCls}"></span>${statusLabel}</div>
               <div class="muted num" style="font-size:12px;" data-expires="${esc(c.expires_at || '')}" data-pkg="${esc(c.current_package_label || '–')}">${esc(c.current_package_label || '–')} · ${esc(fmtRemaining(c.minutes_remaining))}</div>
@@ -1548,6 +1604,7 @@
             </td>
             <td>${policyHtml}</td>
             <td style="text-align:right;white-space:nowrap;">
+              ${routerBtn}
               <button class="xs" onclick="openRenewDrawer('${esc(c.id)}')">Renew</button>
               <button class="xs ghost" onclick="openCustomerDrawer('${esc(c.id)}')">Edit</button>
               ${waBtn}
@@ -1680,19 +1737,22 @@
       const custByMac = new Map(STATE.customers.map(c => [c.mac.toUpperCase(), c]));
       document.getElementById('online-count').textContent = String(snap.connected_devices.length);
       document.getElementById('online-tbody').innerHTML = snap.connected_devices.length
-        ? snap.connected_devices.map(d => {
+        ? snap.connected_devices.map((d, devIdx) => {
             const macU = d.mac.toUpperCase();
             const c = custByMac.get(macU);
             const isProt = protectedSet.has(macU);
             const title = c ? `<b>${esc(c.name)}</b>` : `<span class="muted">${esc(d.hostname || 'Unregistered device')}</span>`;
             const sub = c ? `${esc(d.hostname || '')} · ${esc(d.mac)}` : esc(d.mac);
             const link = d.txrate ? `${signalBars(d.rssi)}<span class="num">${esc(d.txrate)}/${esc(d.rxrate)} Mbps</span>` : '<span class="muted">–</span>';
+            const sellBtn = !c && !isProt
+              ? `<button class="xs" onclick="activateConnected(${devIdx})">+ Sell</button>`
+              : '';
             return `<tr>
               <td><div>${title}</div><div class="mono muted">${sub}</div></td>
               <td><div style="font-weight:500;">${esc(d.band)}</div><div class="mono muted">${esc(d.ip)}</div></td>
               <td>
                 <div>${link}</div>
-                <div style="margin-top:4px;"><button class="xs ghost protect-btn ${isProt ? 'on' : ''}" onclick="toggleProtectedMac('${esc(macU)}')">${isProt ? 'Protected ✓' : 'Protect'}</button></div>
+                <div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap;">${sellBtn}<button class="xs ghost protect-btn ${isProt ? 'on' : ''}" onclick="toggleProtectedMac('${esc(macU)}')">${isProt ? 'Protected ✓' : 'Protect'}</button></div>
               </td>
             </tr>`;
           }).join('')
@@ -1723,12 +1783,18 @@
               : `<span class="status-tag muted"><span class="dot"></span>Off</span>`;
             const rightHtml = c
               ? `<span class="status-tag ${c.status === 'expired' ? 'danger' : 'ok'}" style="margin-right:6px;">${esc(c.name)}</span>`
-              : `<button class="xs" style="margin-right:6px;" onclick="importFromRouter(${idx})">Import</button>`;
+              : `<button class="xs" style="margin-right:4px;" onclick="importFromRouter(${idx})">Import</button>`;
+            const toggleAct = r.enable_rule ? 'disable' : 'enable';
+            const toggleLbl = r.enable_rule ? 'Turn Off' : 'Turn On';
+            const directControls = isProt
+              ? ''
+              : `<button class="xs ghost" onclick="directWhitelistAction(this, ${idx}, '${toggleAct}', ${r.enable_rule})">${toggleLbl}</button>` +
+                `<button class="xs danger-ghost" onclick="directWhitelistAction(this, ${idx}, 'delete', true)" title="Delete this slot from ZLT X17U whitelist">Del Slot</button>`;
             const protBtn = `<button class="xs ghost protect-btn ${isProt ? 'on' : ''}" onclick="toggleProtectedMac('${esc(macU)}')">${isProt ? 'Protected ✓' : 'Protect'}</button>`;
             return `<tr>
               <td>${stateHtml}</td>
               <td><div class="mono">${esc(r.mac)}</div><div class="muted" style="font-size:12px;">${esc(r.remark || 'No remark')}</div></td>
-              <td style="text-align:right;white-space:nowrap;">${rightHtml}${protBtn}</td>
+              <td style="text-align:right;white-space:nowrap;">${rightHtml}${directControls}${protBtn}</td>
             </tr>`;
           }).join('')
         : '<tr><td colspan="3" class="empty">No matching whitelist rules.</td></tr>';
@@ -2029,6 +2095,8 @@
       document.getElementById('cd-submit').textContent = isEdit ? 'Save Changes' : (prefill ? 'Import to Register' : 'Save & Activate');
       document.getElementById('cd-pkg-section').style.display = isEdit ? 'none' : 'flex';
       document.getElementById('cd-pay-row').style.display = isEdit ? 'none' : 'grid';
+      document.getElementById('cd-push-wrap').style.display = (!isEdit && STATE.router_configured) ? 'flex' : 'none';
+      document.getElementById('cd-push-router').checked = Boolean(STATE.router_configured && !prefill);
 
       if (isEdit) {
         const c = STATE.customers.find(x => x.id === editId);
@@ -2128,19 +2196,102 @@
         payment_method: document.getElementById('cd-pay').value,
         custom_amount_ugx: amtRaw ? Number(amtRaw) : null,
         expires_at: pkgCode ? null : expIso,
+        push_to_router: !id && Boolean(pkgCode) && document.getElementById('cd-push-router').checked,
       };
+      const btn = document.getElementById('cd-submit');
+      const origLbl = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = body.push_to_router ? 'Saving & enabling on router…' : 'Saving…';
       try {
         if (id) {
           await api('/api/customers/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify(body) });
           toast('Customer updated');
         } else {
-          await api('/api/customers', { method: 'POST', body: JSON.stringify(body) });
-          toast(pkgCode ? 'Customer saved & activated' : 'Customer imported to register');
+          const res = await api('/api/customers', { method: 'POST', body: JSON.stringify(body) });
+          if (res.router_pushed) toast('Saved & enabled on ZLT X17U!');
+          else if (res.router_error) toast('Saved locally — router push failed: ' + res.router_error);
+          else toast(pkgCode ? 'Customer saved & activated' : 'Customer imported to register');
         }
         closeDrawers();
         await loadDashboard();
       } catch (e) {
         toast('Error: ' + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origLbl;
+      }
+    }
+
+    function activateConnected(devIdx) {
+      const d = STATE.router_snapshot?.connected_devices?.[devIdx];
+      if (!d) return;
+      openCustomerDrawer(null, null);
+      document.getElementById('cd-mac').value = d.mac;
+      document.getElementById('cd-name').value = d.hostname || ('Device ' + d.mac.slice(-5));
+      document.getElementById('cd-push-router').checked = true;
+      formatMacInput(document.getElementById('cd-mac'));
+      updateRemarkPreview();
+    }
+
+    function directCustomerAction(btn, custId, action, requireConfirm) {
+      const c = STATE.customers.find(x => x.id === custId);
+      if (!c) return;
+      return directMacBtn(btn, c.mac, action, c.suggested_remark || '', c.name, requireConfirm);
+    }
+
+    function directWhitelistAction(btn, ruleIdx, action, requireConfirm) {
+      const r = STATE.router_snapshot?.whitelist_rules?.[ruleIdx];
+      if (!r) return;
+      const c = STATE.customers.find(x => x.mac.toUpperCase() === r.mac.toUpperCase());
+      return directMacBtn(btn, r.mac, action, r.remark || '', c ? c.name : (r.remark || r.mac), requireConfirm);
+    }
+
+    async function quickApplyAllPlan(btn) {
+      const ids = (STATE.write_plan?.actions || []).map(a => a.id);
+      if (!ids.length) return;
+      if (!btn.classList.contains('confirming')) {
+        btn.classList.add('confirming');
+        btn.textContent = `Confirm (${ids.length})?`;
+        setTimeout(() => { if (btn.classList.contains('confirming')) { btn.classList.remove('confirming'); btn.textContent = 'Apply All to Router'; } }, 4000);
+        return;
+      }
+      btn.disabled = true;
+      btn.classList.remove('confirming');
+      btn.textContent = 'Applying…';
+      try {
+        const res = await api('/api/router/apply', {
+          method: 'POST',
+          body: JSON.stringify({ action_ids: ids }),
+        });
+        toast(res.write_log?.summary || 'Applied all updates to ZLT X17U');
+        await loadDashboard();
+      } catch (e) {
+        toast('Apply failed: ' + e.message);
+        await loadDashboard();
+      }
+    }
+
+    async function directMacBtn(btn, mac, action, remark, customerName, requireConfirm) {
+      if (requireConfirm && !btn.classList.contains('confirming')) {
+        const orig = btn.textContent;
+        btn.classList.add('confirming');
+        btn.textContent = 'Confirm?';
+        setTimeout(() => { if (btn.classList.contains('confirming')) { btn.classList.remove('confirming'); btn.textContent = orig; } }, 3500);
+        return;
+      }
+      btn.disabled = true;
+      btn.classList.remove('confirming');
+      btn.textContent = '…';
+      try {
+        const res = await api('/api/router/mac-action', {
+          method: 'POST',
+          body: JSON.stringify({ mac, action, remark, customer_name: customerName }),
+        });
+        toast(res.write_log?.summary || `Router updated (${action})`);
+        await loadDashboard();
+      } catch (e) {
+        toast('Router action failed: ' + e.message);
+        await loadDashboard();
       }
     }
 
@@ -2163,6 +2314,8 @@
 
       const code = c.current_package_code || STATE.settings.packages[0]?.code || '';
       selectRenewPkg(code);
+      document.getElementById('rn-push-wrap').style.display = STATE.router_configured ? 'flex' : 'none';
+      document.getElementById('rn-push-router').checked = Boolean(STATE.router_configured);
       document.getElementById('drawer-renew').classList.add('open');
     }
 
@@ -2174,8 +2327,13 @@
 
     async function submitRenew(ev) {
       ev.preventDefault();
+      const push = STATE.router_configured && document.getElementById('rn-push-router').checked;
+      const submitBtn = document.querySelector('#drawer-renew button[type="submit"]');
+      const origLbl = submitBtn.textContent;
+      submitBtn.disabled = true;
+      submitBtn.textContent = push ? 'Renewing & enabling on router…' : 'Recording…';
       try {
-        await api('/api/sales', {
+        const res = await api('/api/sales', {
           method: 'POST',
           body: JSON.stringify({
             customer_id: document.getElementById('rn-id').value,
@@ -2183,13 +2341,19 @@
             custom_amount_ugx: Number(document.getElementById('rn-amount').value),
             payment_method: document.getElementById('rn-pay').value,
             extend_existing: document.getElementById('rn-extend').checked,
+            push_to_router: push,
           }),
         });
         closeDrawers();
-        toast('Renewal recorded');
+        if (res.router_pushed) toast('Renewed & enabled on ZLT X17U!');
+        else if (res.router_error) toast('Renewed locally — router push failed: ' + res.router_error);
+        else toast('Renewal recorded');
         await loadDashboard();
       } catch (e) {
         toast('Error: ' + e.message);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = origLbl;
       }
     }
 

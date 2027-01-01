@@ -7,7 +7,7 @@ use crate::db::Store;
 use crate::models::{
     normalize_mac, AlertRecord, BandwidthLog, BusinessSettings, CatchUpSummary, Customer,
     CustomerType, Expense, ExternalConflict, RouterSnapshot, RouterWriteAction,
-    RouterWriteLogEntry, RouterWritePlan, Sale, WhitelistAudit,
+    RouterWriteActionKind, RouterWriteLogEntry, RouterWritePlan, Sale, WhitelistAudit,
 };
 use crate::planner::{build_router_write_plan, detect_external_router_changes};
 use crate::router_zlt::{RouterConfig, ZltClient};
@@ -80,6 +80,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/router/sync", post(trigger_router_sync))
         .route("/api/router/apply", post(apply_router_plan))
+        .route("/api/router/mac-action", post(direct_mac_action))
         .route("/api/router/auto-sync", put(set_auto_sync))
         .route("/api/router/conflicts/dismiss", post(dismiss_conflict))
         .route("/api/catchup/dismiss", post(dismiss_catchup))
@@ -197,6 +198,11 @@ struct CustomerView {
     suggested_remark: String,
     minutes_remaining: Option<i64>,
     whatsapp_url: Option<String>,
+    /// "enabled" | "disabled" | "missing" | "unknown"
+    router_state: String,
+    router_remark: Option<String>,
+    online_now: bool,
+    online_band: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -314,6 +320,18 @@ async fn get_dashboard(
     let mut regular_count = 0usize;
     let mut walkin_count = 0usize;
 
+    let mut router_rule_by_mac: HashMap<String, (bool, String)> = HashMap::new();
+    let mut online_by_mac: HashMap<String, String> = HashMap::new();
+    let has_valid_snap = router_snapshot.as_ref().map(|s| s.ok).unwrap_or(false);
+    if let Some(snap) = router_snapshot.as_ref().filter(|s| s.ok) {
+        for r in &snap.whitelist_rules {
+            router_rule_by_mac.insert(normalize_mac(&r.mac), (r.enable_rule, r.remark.clone()));
+        }
+        for d in &snap.connected_devices {
+            online_by_mac.insert(normalize_mac(&d.mac), d.band.clone());
+        }
+    }
+
     let customer_views: Vec<CustomerView> = customers
         .iter()
         .map(|c| {
@@ -338,6 +356,20 @@ async fn get_dashboard(
                 }
                 None => ("unpaid".to_string(), None),
             };
+            let norm_mac = normalize_mac(&c.mac);
+            let (router_state, router_remark) = if !has_valid_snap {
+                ("unknown".to_string(), None)
+            } else if let Some((en, rem)) = router_rule_by_mac.get(&norm_mac) {
+                (
+                    if *en { "enabled" } else { "disabled" }.to_string(),
+                    Some(rem.clone()),
+                )
+            } else {
+                ("missing".to_string(), None)
+            };
+            let online_band = online_by_mac.get(&norm_mac).cloned();
+            let online_now = online_band.is_some();
+
             CustomerView {
                 suggested_remark: c.suggested_remark(),
                 whatsapp_url: format_whatsapp_url(
@@ -348,6 +380,10 @@ async fn get_dashboard(
                 customer: c.clone(),
                 status,
                 minutes_remaining: mins_left,
+                router_state,
+                router_remark,
+                online_now,
+                online_band,
             }
         })
         .collect();
@@ -480,12 +516,14 @@ struct UpsertCustomerReq {
     payment_method: Option<String>,
     custom_amount_ugx: Option<i64>,
     expires_at: Option<chrono::DateTime<Utc>>,
+    #[serde(default)]
+    push_to_router: bool,
 }
 
 async fn create_customer(
     State(state): State<AppState>,
     Json(req): Json<UpsertCustomerReq>,
-) -> Result<Json<Customer>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     if req.name.trim().is_empty() {
         return Err(bad_request("Customer name is required"));
     }
@@ -546,7 +584,24 @@ async fn create_customer(
     state.store.upsert_customer(&customer).map_err(internal_err)?;
     clear_conflict_for_mac(&state.store, &customer.mac);
     state.notify("customers");
-    Ok(Json(customer))
+
+    let (router_pushed, router_error) = if req.push_to_router
+        && state.router_cfg.is_configured()
+        && customer.is_active_at(Utc::now())
+    {
+        match push_customer_access_now(&state, &customer).await {
+            Ok(_) => (true, None),
+            Err(err) => (false, Some(err)),
+        }
+    } else {
+        (false, None)
+    };
+
+    Ok(Json(serde_json::json!({
+        "customer": customer,
+        "router_pushed": router_pushed,
+        "router_error": router_error
+    })))
 }
 
 async fn update_customer(
@@ -601,6 +656,8 @@ struct RecordSaleReq {
     custom_amount_ugx: Option<i64>,
     #[serde(default)]
     extend_existing: bool,
+    #[serde(default)]
+    push_to_router: bool,
 }
 
 fn default_payment_method() -> String {
@@ -610,7 +667,7 @@ fn default_payment_method() -> String {
 async fn record_sale(
     State(state): State<AppState>,
     Json(req): Json<RecordSaleReq>,
-) -> Result<Json<Sale>, (StatusCode, Json<serde_json::Value>)> {
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let settings = state.store.get_settings().map_err(internal_err)?;
     let pkg = settings
         .packages
@@ -658,7 +715,21 @@ async fn record_sale(
     state.store.add_sale(&sale).map_err(internal_err)?;
     clear_conflict_for_mac(&state.store, &customer.mac);
     state.notify("sales");
-    Ok(Json(sale))
+
+    let (router_pushed, router_error) = if req.push_to_router && state.router_cfg.is_configured() {
+        match push_customer_access_now(&state, &customer).await {
+            Ok(_) => (true, None),
+            Err(err) => (false, Some(err)),
+        }
+    } else {
+        (false, None)
+    };
+
+    Ok(Json(serde_json::json!({
+        "sale": sale,
+        "router_pushed": router_pushed,
+        "router_error": router_error
+    })))
 }
 
 async fn list_expenses(
@@ -1120,6 +1191,176 @@ async fn apply_router_plan(
     Ok(Json(serde_json::json!({
         "ok": true,
         "snapshot": new_snap,
+        "write_log": log
+    })))
+}
+
+/// Immediately adds or enables a single customer's MAC on the ZLT X17U (reclaiming the oldest
+/// expired Walk-in if at 32/32 slots and `auto_reclaim_walkin` is ON).
+async fn push_customer_access_now(
+    state: &AppState,
+    customer: &Customer,
+) -> Result<(RouterSnapshot, RouterWriteLogEntry), String> {
+    let settings = state.store.get_settings()?;
+    let customers = state.store.list_customers()?;
+    let conflicts = state.store.get_external_conflicts().unwrap_or_default();
+    let mac = normalize_mac(&customer.mac);
+    if mac.is_empty() {
+        return Err("Customer has no valid MAC address".into());
+    }
+
+    // Check latest snapshot (or sync fresh if missing/stale) to decide if slot reclamation is needed
+    let snap = match state.store.get_router_snapshot()? {
+        Some(s) if s.ok && (Utc::now() - s.synced_at).num_seconds() <= 180 => s,
+        _ => {
+            let s = run_router_sync(state).await?;
+            if !s.ok {
+                return Err(s.error.unwrap_or_else(|| "Router sync failed".into()));
+            }
+            s
+        }
+    };
+
+    let already_in_router = snap
+        .whitelist_rules
+        .iter()
+        .any(|r| normalize_mac(&r.mac) == mac);
+
+    let mut actions = Vec::new();
+    if !already_in_router
+        && snap.whitelist_count >= settings.whitelist_slot_limit
+        && settings.auto_reclaim_walkin
+    {
+        let now = Utc::now();
+        let protected: HashSet<String> = settings
+            .protected_macs
+            .iter()
+            .map(|m| normalize_mac(m))
+            .collect();
+        let router_macs: HashSet<String> = snap
+            .whitelist_rules
+            .iter()
+            .map(|r| normalize_mac(&r.mac))
+            .collect();
+
+        let mut victims: Vec<&Customer> = customers
+            .iter()
+            .filter(|c| {
+                let m = normalize_mac(&c.mac);
+                c.customer_type == CustomerType::WalkIn
+                    && c.expires_at.map(|e| e <= now).unwrap_or(false)
+                    && !m.is_empty()
+                    && m != mac
+                    && !protected.contains(&m)
+                    && !conflicts.contains_key(&m)
+                    && router_macs.contains(&m)
+            })
+            .collect();
+        victims.sort_by_key(|c| c.expires_at);
+
+        if let Some(v) = victims.first() {
+            let vmac = normalize_mac(&v.mac);
+            actions.push(RouterWriteAction {
+                id: format!("reclaim:{vmac}"),
+                kind: RouterWriteActionKind::ReclaimDelete,
+                mac: vmac,
+                customer_id: Some(v.id.clone()),
+                customer_name: v.name.clone(),
+                customer_type: CustomerType::WalkIn,
+                target_remark: String::new(),
+                reason: format!("Reclaimed expired walk-in slot for {}", customer.name),
+            });
+        }
+    }
+
+    actions.push(RouterWriteAction {
+        id: format!("push:{mac}"),
+        kind: if already_in_router {
+            RouterWriteActionKind::Enable
+        } else {
+            RouterWriteActionKind::Add
+        },
+        mac,
+        customer_id: Some(customer.id.clone()),
+        customer_name: customer.name.clone(),
+        customer_type: customer.customer_type.clone(),
+        target_remark: customer.suggested_remark(),
+        reason: "Direct activation on save/renewal".into(),
+    });
+
+    execute_router_actions(state, actions, "direct_push").await
+}
+
+#[derive(Deserialize)]
+struct DirectMacActionReq {
+    mac: String,
+    /// "enable" | "disable" | "delete" | "add_or_enable"
+    action: String,
+    #[serde(default)]
+    remark: String,
+    #[serde(default)]
+    customer_name: String,
+}
+
+async fn direct_mac_action(
+    State(state): State<AppState>,
+    Json(req): Json<DirectMacActionReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let mac = normalize_mac(&req.mac);
+    if mac.is_empty() {
+        return Err(bad_request("Valid MAC address required"));
+    }
+
+    // If adding/enabling a known customer, reuse smart reclamation + remark logic
+    if req.action == "add_or_enable" {
+        if let Ok(customers) = state.store.list_customers() {
+            if let Some(c) = customers.into_iter().find(|c| normalize_mac(&c.mac) == mac) {
+                let (snap, log) = push_customer_access_now(&state, &c)
+                    .await
+                    .map_err(internal_err)?;
+                clear_conflict_for_mac(&state.store, &mac);
+                return Ok(Json(serde_json::json!({
+                    "ok": true,
+                    "snapshot": snap,
+                    "write_log": log
+                })));
+            }
+        }
+    }
+
+    let kind = match req.action.as_str() {
+        "enable" => RouterWriteActionKind::Enable,
+        "add_or_enable" => RouterWriteActionKind::Add,
+        "disable" => RouterWriteActionKind::Disable,
+        "delete" => RouterWriteActionKind::Delete,
+        _ => return Err(bad_request("Invalid action (enable, disable, delete, add_or_enable)")),
+    };
+
+    let name = if req.customer_name.trim().is_empty() {
+        mac.clone()
+    } else {
+        req.customer_name.trim().to_string()
+    };
+
+    let act = RouterWriteAction {
+        id: format!("direct:{}:{mac}", req.action),
+        kind,
+        mac: mac.clone(),
+        customer_id: None,
+        customer_name: name,
+        customer_type: CustomerType::Regular,
+        target_remark: req.remark.trim().to_string(),
+        reason: format!("Direct {} from dashboard", req.action),
+    };
+
+    let (snap, log) = execute_router_actions(&state, vec![act], "direct_action")
+        .await
+        .map_err(internal_err)?;
+    clear_conflict_for_mac(&state.store, &mac);
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "snapshot": snap,
         "write_log": log
     })))
 }
