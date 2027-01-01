@@ -394,6 +394,25 @@
     .live-pill {
       display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted);
     }
+    .tag-chip {
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px;
+      font-family: var(--font-mono); font-size: 11.5px; background: var(--surface-subtle);
+      border: 1px solid var(--border); border-radius: 5px; color: var(--ink-2);
+    }
+    .tag-chip button {
+      border: none; background: none; box-shadow: none; padding: 0 2px; color: var(--muted); font-size: 12px;
+    }
+    .tag-chip button:hover { color: var(--danger); background: none; }
+    .act-pill {
+      display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 4px;
+      text-transform: uppercase; letter-spacing: 0.03em;
+    }
+    .act-add, .act-enable { background: var(--ok-tint); color: var(--ok); }
+    .act-disable { background: var(--warn-tint); color: var(--warn); }
+    .act-delete, .act-reclaim_delete { background: var(--danger-tint); color: var(--danger); }
+    .protect-btn.on { color: var(--info); border-color: #bfdbfe; background: var(--info-tint); }
+    .check-row { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; cursor: pointer; }
+    .check-row input { margin-top: 3px; }
 
     /* Spinner */
     .spin { animation: spin 0.8s linear infinite; }
@@ -582,8 +601,37 @@
         <!-- VIEW 2: ROUTER LIVE AUDIT -->
         <section id="view-router" class="view">
           <div id="router-banner" class="callout info">
-            <div class="callout-head">Read-only sync with ZLT X17U (192.168.1.1)</div>
+            <div class="callout-head">Sync with ZLT X17U (192.168.1.1)</div>
             <div class="muted" style="font-size:12.5px;margin-top:3px;">Click <b>Sync Router</b> to pull live APN byte counters, connected 2.4G/5G devices, and your 32-slot MAC whitelist.</div>
+          </div>
+
+          <!-- Dry-Run Write Plan Panel -->
+          <div id="write-plan-panel" class="panel" style="margin-bottom:16px;display:none;">
+            <div class="panel-head">
+              <div class="panel-title">
+                <span>Dry-Run Sync Plan</span>
+                <span id="wp-slot-delta" class="nav-count">–</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span id="wp-auto-pill" class="muted" style="font-size:12px;"></span>
+                <button id="btn-apply-plan" class="primary xs" onclick="applySelectedPlan(this)">Apply Selected to Router</button>
+              </div>
+            </div>
+            <div id="wp-notices" style="padding:10px 14px 0;"></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:34px;"><input type="checkbox" id="wp-check-all" checked onchange="toggleAllPlanChecks(this.checked)" /></th>
+                    <th>Action</th>
+                    <th>Customer &amp; MAC</th>
+                    <th>Target Remark</th>
+                    <th>Reason</th>
+                  </tr>
+                </thead>
+                <tbody id="wp-tbody"></tbody>
+              </table>
+            </div>
           </div>
 
           <div id="audit-alerts"></div>
@@ -600,7 +648,7 @@
                     <tr>
                       <th>Client</th>
                       <th>Band / IP</th>
-                      <th>Signal &amp; Link</th>
+                      <th>Signal &amp; Guard</th>
                     </tr>
                   </thead>
                   <tbody id="online-tbody"></tbody>
@@ -619,12 +667,25 @@
                     <tr>
                       <th>State</th>
                       <th>MAC &amp; Remark</th>
-                      <th style="text-align:right;">Register</th>
+                      <th style="text-align:right;">Register / Guard</th>
                     </tr>
                   </thead>
                   <tbody id="wl-tbody"></tbody>
                 </table>
               </div>
+            </div>
+          </div>
+
+          <div class="panel" style="margin-top:16px;">
+            <div class="panel-head">
+              <div class="panel-title">Router Write History</div>
+              <span class="muted" style="font-size:12px;">Last 30 write batches</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Time</th><th>Trigger</th><th>Status</th><th>Details</th></tr></thead>
+                <tbody id="wlog-tbody"></tbody>
+              </table>
             </div>
           </div>
         </section>
@@ -736,7 +797,85 @@
                   </div>
                   <div id="settings-pkgs" class="stack" style="gap:10px;"></div>
                 </div>
+
+                <div class="setting-section">
+                  <div class="setting-desc">
+                    <h3>Router Write Automation &amp; Guardrails</h3>
+                    <p>Protect your own laptop/phone MACs so automation can never disable or delete them. Test 1-Click Apply before turning on scheduled Auto-Expiry.</p>
+                  </div>
+                  <div class="stack" style="gap:12px;">
+                    <div class="field">
+                      <label>Protected Owner MACs (Never Touch)</label>
+                      <div id="protected-mac-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px;"></div>
+                      <div style="display:flex;gap:8px;max-width:340px;">
+                        <input id="add-protected-input" class="mono" placeholder="AA:BB:CC:DD:EE:FF" style="flex:1;" />
+                        <button type="button" onclick="addProtectedFromInput()">Add</button>
+                      </div>
+                    </div>
+                    <div class="field-grid">
+                      <div class="field">
+                        <label>Expiry Grace Period (mins)</label>
+                        <input id="s-grace" type="number" min="0" max="240" class="num" />
+                      </div>
+                      <div class="field">
+                        <label>Auto-Expiry Sweep Every (mins)</label>
+                        <input id="s-auto-exp-mins" type="number" min="5" max="180" class="num" />
+                      </div>
+                    </div>
+                    <label class="check-row">
+                      <input id="s-auto-reclaim" type="checkbox" />
+                      <span><b>Auto-reclaim oldest expired Walk-in at 32/32 slots</b><br/><span class="muted" style="font-size:12px;">Never touches Protected MACs, Regulars, or untracked router slots.</span></span>
+                    </label>
+                    <label class="check-row">
+                      <input id="s-auto-exp-on" type="checkbox" />
+                      <span><b>Enable scheduled Batched Auto-Expiry</b><br/><span class="muted" style="font-size:12px;">Automatically toggles OFF expired Regulars and deletes expired Walk-ins past the grace period.</span></span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="setting-section">
+                  <div class="setting-desc">
+                    <h3>Alerts &amp; Daily Summary</h3>
+                    <p>Configure Telegram push alerts (via <code>TELEGRAM_BOT_TOKEN</code> &amp; <code>TELEGRAM_CHAT_ID</code> in <code>.env</code>) and browser notifications.</p>
+                  </div>
+                  <div class="stack" style="gap:12px;">
+                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                      <span id="tg-status-text" class="status-tag">Checking…</span>
+                      <button type="button" class="xs" onclick="sendTestAlert()">Send Test Alert</button>
+                      <button type="button" class="xs" id="btn-browser-notif" onclick="requestBrowserNotif()">Enable Browser Notifications</button>
+                    </div>
+                    <div class="field" style="max-width:200px;">
+                      <label>Daily Summary Hour (0–23)</label>
+                      <input id="s-summary-hr" type="number" min="0" max="23" class="num" />
+                    </div>
+                    <label class="check-row">
+                      <input id="s-tg-exp" type="checkbox" />
+                      <span>Send Telegram alert when packages expire (deduplicated once per expiry)</span>
+                    </label>
+                    <label class="check-row">
+                      <input id="s-tg-daily" type="checkbox" />
+                      <span>Send Telegram daily summary at the configured hour</span>
+                    </label>
+                    <label class="check-row">
+                      <input id="s-browser-notif" type="checkbox" />
+                      <span>Show Browser Notifications &amp; subtle chime while dashboard tab is open</span>
+                    </label>
+                  </div>
+                </div>
               </form>
+            </div>
+          </div>
+
+          <div class="panel" style="margin-top:16px;">
+            <div class="panel-head">
+              <div class="panel-title">Recent Alerts</div>
+              <span class="muted" style="font-size:12px;">Deduplicated expiry &amp; daily summary log</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Time</th><th>Alert</th><th>Telegram</th></tr></thead>
+                <tbody id="alerts-tbody"></tbody>
+              </table>
             </div>
           </div>
         </section>
@@ -1086,6 +1225,19 @@
       SSE_SOURCE.addEventListener('update', () => {
         loadDashboard();
       });
+      SSE_SOURCE.addEventListener('alert', ev => {
+        try {
+          const rec = JSON.parse(ev.data);
+          toast(rec.title);
+          if (STATE?.settings?.browser_notifications) {
+            playChime();
+            if ('Notification' in window && Notification.permission === 'granted') {
+              new Notification(rec.title, { body: rec.body });
+            }
+          }
+        } catch {}
+        loadDashboard();
+      });
       SSE_SOURCE.onerror = () => {
         dot.className = 'dot warn';
         lbl.textContent = 'Reconnecting…';
@@ -1181,7 +1333,11 @@
       }
 
       const routerBadge = document.getElementById('nav-badge-router');
-      if (whitelist_audit) {
+      const planCount = STATE.write_plan?.actions?.length || 0;
+      if (planCount > 0) {
+        routerBadge.textContent = String(planCount);
+        routerBadge.className = 'nav-count alert';
+      } else if (whitelist_audit) {
         const issues = whitelist_audit.expired_but_enabled.length +
           whitelist_audit.walkin_expired_occupying_slot.length +
           whitelist_audit.active_but_not_enabled.length;
@@ -1246,6 +1402,7 @@
       renderCustomers();
       renderRouterAudit();
       renderFinance();
+      renderAlertsTable();
       if (!window.__settingsDirty) renderSettingsForm();
     }
 
@@ -1324,10 +1481,16 @@
     function renderRouterAudit() {
       const snap = STATE.router_snapshot;
       const audit = STATE.whitelist_audit;
+      const plan = STATE.write_plan;
       const banner = document.getElementById('router-banner');
       const alerts = document.getElementById('audit-alerts');
+      const wpPanel = document.getElementById('write-plan-panel');
+      const protectedSet = new Set((STATE.settings.protected_macs || []).map(m => m.toUpperCase()));
+
+      renderWriteLogs();
 
       if (!snap) {
+        wpPanel.style.display = 'none';
         banner.className = 'callout info';
         banner.innerHTML = `<div class="callout-head">${STATE.router_configured ? 'ZLT X17U ready to sync' : 'Configure router credentials first'}</div>
           <div class="muted" style="font-size:12.5px;margin-top:3px;">${STATE.router_configured
@@ -1340,6 +1503,7 @@
       }
 
       if (!snap.ok) {
+        wpPanel.style.display = 'none';
         banner.className = 'callout danger';
         banner.innerHTML = `<div class="callout-head">Sync failed · ${fmtDate(snap.synced_at)}</div>
           <div style="font-size:12.5px;margin-top:3px;color:var(--danger);">${esc(snap.error)}</div>`;
@@ -1353,24 +1517,52 @@
           <span class="mono" style="font-weight:500;">${esc(snap.whitelist_mode)} · ${snap.whitelist_count}/32 slots · ${snap.apn_total_gb.toFixed(2)} GB APN total</span>
         </div>`;
 
+      // Render Dry-Run Sync Plan
+      if (plan && (plan.actions.length > 0 || !plan.can_apply || plan.blocked_by_slot_cap.length > 0 || plan.skipped_protected.length > 0)) {
+        wpPanel.style.display = 'block';
+        document.getElementById('wp-slot-delta').textContent = `${plan.current_slots} -> ${plan.projected_slots} / ${plan.slot_limit} slots`;
+        document.getElementById('wp-auto-pill').textContent = STATE.settings.auto_expiry_enabled
+          ? `Auto-expiry ON (${STATE.settings.auto_expiry_interval_mins}m · ${STATE.settings.expiry_grace_minutes}m grace)`
+          : `Manual apply only (${STATE.settings.expiry_grace_minutes}m grace)`;
+
+        let notices = '';
+        if (!plan.can_apply && plan.block_reason) {
+          notices += `<div class="callout danger" style="margin-bottom:8px;">${esc(plan.block_reason)}</div>`;
+        }
+        if (plan.blocked_by_slot_cap.length) {
+          notices += `<div class="callout warn" style="margin-bottom:8px;"><b>32-slot cap reached:</b> Could not fit ${esc(plan.blocked_by_slot_cap.join(', '))}. Delete an untracked or old slot on the router first.</div>`;
+        }
+        if (plan.skipped_protected.length) {
+          notices += `<div class="callout info" style="margin-bottom:8px;"><b>Protected MAC guardrail active:</b> Skipped ${esc(plan.skipped_protected.join(', '))}.</div>`;
+        }
+        document.getElementById('wp-notices').innerHTML = notices;
+
+        const applyBtn = document.getElementById('btn-apply-plan');
+        applyBtn.disabled = !plan.can_apply || plan.actions.length === 0;
+        applyBtn.classList.remove('confirming');
+        applyBtn.textContent = `Apply Selected (${plan.actions.length})`;
+
+        document.getElementById('wp-tbody').innerHTML = plan.actions.length
+          ? plan.actions.map(a => {
+              const kindLbl = a.kind === 'reclaim_delete' ? 'Reclaim' : a.kind;
+              return `<tr>
+                <td><input type="checkbox" class="wp-check" value="${esc(a.id)}" checked onchange="updateApplyBtnCount()" /></td>
+                <td><span class="act-pill act-${esc(a.kind)}">${esc(kindLbl)}</span></td>
+                <td><div style="font-weight:600;">${esc(a.customer_name)}</div><div class="mono muted">${esc(a.mac)}</div></td>
+                <td><span class="mono">${esc(a.target_remark || '–')}</span></td>
+                <td class="muted" style="font-size:12.5px;">${esc(a.reason)}</td>
+              </tr>`;
+            }).join('')
+          : '<tr><td colspan="5" class="muted" style="padding:14px;">No pending router changes.</td></tr>';
+      } else {
+        wpPanel.style.display = 'none';
+      }
+
+      // Untracked router slots callout (DB-only guard reminder)
       let html = '';
-      if (audit) {
-        if (audit.expired_but_enabled.length) {
-          html += `<div class="callout danger"><div class="callout-head">Expired in register, still enabled in router (${audit.expired_but_enabled.length})</div><ul class="callout-list">` +
-            audit.expired_but_enabled.map(i => `<li><span><b>${esc(i.customer_name)}</b> <span class="mono muted">${esc(i.mac)}</span></span><span class="muted">${esc(i.suggested_action)}</span></li>`).join('') + `</ul></div>`;
-        }
-        if (audit.walkin_expired_occupying_slot.length) {
-          html += `<div class="callout warn"><div class="callout-head">Expired walk-ins occupying whitelist slots (${audit.walkin_expired_occupying_slot.length})</div><ul class="callout-list">` +
-            audit.walkin_expired_occupying_slot.map(i => `<li><span><b>${esc(i.customer_name)}</b> <span class="mono muted">${esc(i.mac)}</span></span><span class="muted">${esc(i.suggested_action)}</span></li>`).join('') + `</ul></div>`;
-        }
-        if (audit.active_but_not_enabled.length) {
-          html += `<div class="callout info"><div class="callout-head">Paid customers not enabled in router (${audit.active_but_not_enabled.length})</div><ul class="callout-list">` +
-            audit.active_but_not_enabled.map(i => `<li><span><b>${esc(i.customer_name)}</b> <span class="mono muted">${esc(i.mac)}</span></span><span class="muted">${esc(i.suggested_action)}</span></li>`).join('') + `</ul></div>`;
-        }
-        if (audit.unknown_router_slots.length) {
-          html += `<div class="callout warn"><div class="callout-head">Untracked router slots (${audit.unknown_router_slots.length})</div>
-            <div class="muted" style="font-size:12.5px;margin-top:3px;">Click <b>Import</b> in the Router Whitelist table below for active customers, or remove old entries inside 192.168.1.1 to free up your 32-slot cap.</div></div>`;
-        }
+      if (audit && audit.unknown_router_slots.length) {
+        html += `<div class="callout warn"><div class="callout-head">Untracked router slots (${audit.unknown_router_slots.length})</div>
+          <div class="muted" style="font-size:12.5px;margin-top:3px;">Automation never deletes untracked slots. Click <b>Import</b> for real customers, <b>Protect</b> for your own devices, or delete unused entries inside 192.168.1.1.</div></div>`;
       }
       alerts.innerHTML = html;
 
@@ -1378,14 +1570,19 @@
       document.getElementById('online-count').textContent = String(snap.connected_devices.length);
       document.getElementById('online-tbody').innerHTML = snap.connected_devices.length
         ? snap.connected_devices.map(d => {
-            const c = custByMac.get(d.mac.toUpperCase());
+            const macU = d.mac.toUpperCase();
+            const c = custByMac.get(macU);
+            const isProt = protectedSet.has(macU);
             const title = c ? `<b>${esc(c.name)}</b>` : `<span class="muted">${esc(d.hostname || 'Unregistered device')}</span>`;
             const sub = c ? `${esc(d.hostname || '')} · ${esc(d.mac)}` : esc(d.mac);
             const link = d.txrate ? `${signalBars(d.rssi)}<span class="num">${esc(d.txrate)}/${esc(d.rxrate)} Mbps</span>` : '<span class="muted">–</span>';
             return `<tr>
               <td><div>${title}</div><div class="mono muted">${sub}</div></td>
               <td><div style="font-weight:500;">${esc(d.band)}</div><div class="mono muted">${esc(d.ip)}</div></td>
-              <td>${link}</td>
+              <td>
+                <div>${link}</div>
+                <div style="margin-top:4px;"><button class="xs ghost protect-btn ${isProt ? 'on' : ''}" onclick="toggleProtectedMac('${esc(macU)}')">${isProt ? 'Protected ✓' : 'Protect'}</button></div>
+              </td>
             </tr>`;
           }).join('')
         : '<tr><td colspan="3" class="empty">No active clients connected.</td></tr>';
@@ -1398,6 +1595,7 @@
       if (!snap || !snap.ok) return;
       const q = (document.getElementById('wl-search').value || '').toLowerCase().trim();
       const custByMac = new Map(STATE.customers.map(c => [c.mac.toUpperCase(), c]));
+      const protectedSet = new Set((STATE.settings.protected_macs || []).map(m => m.toUpperCase()));
       document.getElementById('wl-count').textContent = `${snap.whitelist_count} / 32`;
 
       const filtered = snap.whitelist_rules
@@ -1406,20 +1604,172 @@
 
       document.getElementById('wl-tbody').innerHTML = filtered.length
         ? filtered.map(({ r, idx }) => {
-            const c = custByMac.get(r.mac.toUpperCase());
+            const macU = r.mac.toUpperCase();
+            const c = custByMac.get(macU);
+            const isProt = protectedSet.has(macU);
             const stateHtml = r.enable_rule
               ? `<span class="status-tag ok"><span class="dot ok"></span>On</span>`
               : `<span class="status-tag muted"><span class="dot"></span>Off</span>`;
             const rightHtml = c
-              ? `<span class="status-tag ${c.status === 'expired' ? 'danger' : 'ok'}">${esc(c.name)}</span>`
-              : `<button class="xs" onclick="importFromRouter(${idx})">Import</button>`;
+              ? `<span class="status-tag ${c.status === 'expired' ? 'danger' : 'ok'}" style="margin-right:6px;">${esc(c.name)}</span>`
+              : `<button class="xs" style="margin-right:6px;" onclick="importFromRouter(${idx})">Import</button>`;
+            const protBtn = `<button class="xs ghost protect-btn ${isProt ? 'on' : ''}" onclick="toggleProtectedMac('${esc(macU)}')">${isProt ? 'Protected ✓' : 'Protect'}</button>`;
             return `<tr>
               <td>${stateHtml}</td>
               <td><div class="mono">${esc(r.mac)}</div><div class="muted" style="font-size:12px;">${esc(r.remark || 'No remark')}</div></td>
-              <td style="text-align:right;">${rightHtml}</td>
+              <td style="text-align:right;white-space:nowrap;">${rightHtml}${protBtn}</td>
             </tr>`;
           }).join('')
         : '<tr><td colspan="3" class="empty">No matching whitelist rules.</td></tr>';
+    }
+
+    function renderWriteLogs() {
+      const logs = STATE.write_logs || [];
+      document.getElementById('wlog-tbody').innerHTML = logs.length
+        ? logs.map(l => `<tr>
+            <td class="muted num">${fmtDate(l.executed_at)}</td>
+            <td>${l.trigger === 'auto_expiry' ? 'Auto-Expiry' : 'Manual Apply'}</td>
+            <td><span class="status-tag ${l.ok ? 'ok' : 'danger'}"><span class="dot ${l.ok ? 'ok' : 'danger'}"></span>${l.ok ? 'Applied' : 'Failed'}</span></td>
+            <td>
+              <div style="font-weight:500;">${esc(l.summary)}</div>
+              ${l.error ? `<div style="font-size:12px;color:var(--danger);">${esc(l.error)}</div>` : ''}
+              ${l.actions?.length ? `<div class="muted" style="font-size:11.5px;">${esc(l.actions.join(' · '))}</div>` : ''}
+            </td>
+          </tr>`).join('')
+        : '<tr><td colspan="4" class="muted" style="padding:14px;">No router writes executed yet.</td></tr>';
+    }
+
+    function toggleAllPlanChecks(checked) {
+      document.querySelectorAll('.wp-check').forEach(cb => { cb.checked = checked; });
+      updateApplyBtnCount();
+    }
+    function updateApplyBtnCount() {
+      const n = document.querySelectorAll('.wp-check:checked').length;
+      const btn = document.getElementById('btn-apply-plan');
+      btn.classList.remove('confirming');
+      btn.disabled = n === 0 || !STATE.write_plan?.can_apply;
+      btn.textContent = `Apply Selected (${n})`;
+    }
+
+    async function applySelectedPlan(btn) {
+      const ids = Array.from(document.querySelectorAll('.wp-check:checked')).map(cb => cb.value);
+      if (!ids.length) return;
+      if (!btn.classList.contains('confirming')) {
+        btn.classList.add('confirming');
+        btn.textContent = `Confirm Write (${ids.length})?`;
+        setTimeout(() => {
+          if (btn.classList.contains('confirming')) {
+            btn.classList.remove('confirming');
+            updateApplyBtnCount();
+          }
+        }, 4000);
+        return;
+      }
+      btn.disabled = true;
+      btn.classList.remove('confirming');
+      btn.textContent = 'Applying to ZLT X17U…';
+      try {
+        const res = await api('/api/router/apply', {
+          method: 'POST',
+          body: JSON.stringify({ action_ids: ids }),
+        });
+        toast(res.write_log?.summary || 'Applied changes to ZLT X17U');
+        await loadDashboard();
+      } catch (e) {
+        toast('Write failed: ' + e.message);
+        await loadDashboard();
+      }
+    }
+
+    async function toggleProtectedMac(mac) {
+      try {
+        const res = await api('/api/settings/protected-macs/toggle', {
+          method: 'POST',
+          body: JSON.stringify({ mac }),
+        });
+        toast(res.protected ? `Protected ${res.mac} (never touched)` : `Removed protection for ${res.mac}`);
+        await loadDashboard();
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
+    async function addProtectedFromInput() {
+      const input = document.getElementById('add-protected-input');
+      const mac = (input.value || '').trim();
+      if (!mac) return;
+      await toggleProtectedMac(mac);
+      input.value = '';
+    }
+
+    function renderAlertsTable() {
+      const alerts = STATE.alerts || [];
+      document.getElementById('alerts-tbody').innerHTML = alerts.length
+        ? alerts.map(a => `<tr>
+            <td class="muted num">${fmtDate(a.created_at)}</td>
+            <td>
+              <div style="font-weight:600;">${esc(a.title)}</div>
+              <div class="muted" style="font-size:12px;white-space:pre-line;">${esc(a.body)}</div>
+            </td>
+            <td>${a.telegram_sent
+              ? '<span class="status-tag ok"><span class="dot ok"></span>Sent</span>'
+              : (a.telegram_error ? `<span class="status-tag danger" title="${esc(a.telegram_error)}">Failed</span>` : '<span class="muted">Local only</span>')
+            }</td>
+          </tr>`).join('')
+        : '<tr><td colspan="3" class="muted" style="padding:14px;">No alerts fired yet.</td></tr>';
+    }
+
+    async function sendTestAlert() {
+      try {
+        const rec = await api('/api/alerts/test', { method: 'POST' });
+        if (rec.telegram_sent) toast('Test alert sent to Telegram & browser');
+        else if (rec.telegram_error) toast('Browser alert ok; Telegram error: ' + rec.telegram_error);
+        else toast('Local test alert fired (configure Telegram in .env for phone push)');
+      } catch (e) {
+        toast('Error: ' + e.message);
+      }
+    }
+
+    async function requestBrowserNotif() {
+      if (!('Notification' in window)) {
+        toast('This browser does not support desktop notifications');
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      toast(perm === 'granted' ? 'Browser notifications enabled' : `Permission: ${perm}`);
+      updateNotifBtn();
+    }
+
+    function updateNotifBtn() {
+      const btn = document.getElementById('btn-browser-notif');
+      if (!btn || !('Notification' in window)) return;
+      if (Notification.permission === 'granted') {
+        btn.textContent = 'Browser Notifications Enabled ✓';
+        btn.disabled = true;
+      } else {
+        btn.textContent = 'Enable Browser Notifications';
+        btn.disabled = false;
+      }
+    }
+
+    function playChime() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const now = ctx.currentTime;
+        [587.33, 880].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.0001, now + idx * 0.12);
+          gain.gain.exponentialRampToValueAtTime(0.08, now + idx * 0.12 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.12 + 0.25);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + idx * 0.12);
+          osc.stop(now + idx * 0.12 + 0.26);
+        });
+      } catch {}
     }
 
     function renderFinance() {
@@ -1792,6 +2142,30 @@
       document.getElementById('s-wl-cap').value = s.whitelist_slot_limit;
       document.getElementById('s-wa-cc').value = s.whatsapp_country_code;
 
+      document.getElementById('s-grace').value = s.expiry_grace_minutes;
+      document.getElementById('s-auto-exp-mins').value = s.auto_expiry_interval_mins;
+      document.getElementById('s-auto-reclaim').checked = Boolean(s.auto_reclaim_walkin);
+      document.getElementById('s-auto-exp-on').checked = Boolean(s.auto_expiry_enabled);
+      document.getElementById('s-summary-hr').value = s.daily_summary_hour;
+      document.getElementById('s-tg-exp').checked = Boolean(s.telegram_expiry_alerts);
+      document.getElementById('s-tg-daily').checked = Boolean(s.telegram_daily_summary);
+      document.getElementById('s-browser-notif').checked = Boolean(s.browser_notifications);
+
+      const tgEl = document.getElementById('tg-status-text');
+      if (STATE.telegram_configured) {
+        tgEl.className = 'status-tag ok';
+        tgEl.innerHTML = '<span class="dot ok"></span>Telegram configured in .env';
+      } else {
+        tgEl.className = 'status-tag warn';
+        tgEl.innerHTML = '<span class="dot warn"></span>Telegram not set in .env';
+      }
+      updateNotifBtn();
+
+      const protList = document.getElementById('protected-mac-list');
+      protList.innerHTML = (s.protected_macs || []).length
+        ? s.protected_macs.map(m => `<span class="tag-chip">${esc(m)} <button type="button" onclick="toggleProtectedMac('${esc(m)}')" title="Remove protection">×</button></span>`).join('')
+        : '<span class="muted" style="font-size:12px;">No protected MACs yet — protect your laptop &amp; phone from the Router Audit tab or add below.</span>';
+
       document.getElementById('settings-pkgs').innerHTML = s.packages.map((p, i) => `
         <div class="field-grid" style="padding-bottom:10px;border-bottom:1px solid #f0f2f5;">
           <div class="field"><label>Label</label><input data-p="${i}" data-f="label" value="${esc(p.label)}" /></div>
@@ -1829,6 +2203,15 @@
             whitelist_slot_limit: Number(document.getElementById('s-wl-cap').value),
             whatsapp_country_code: document.getElementById('s-wa-cc').value.trim(),
             packages: pkgs,
+            protected_macs: STATE.settings.protected_macs || [],
+            expiry_grace_minutes: Number(document.getElementById('s-grace').value),
+            auto_expiry_interval_mins: Number(document.getElementById('s-auto-exp-mins').value),
+            auto_reclaim_walkin: document.getElementById('s-auto-reclaim').checked,
+            auto_expiry_enabled: document.getElementById('s-auto-exp-on').checked,
+            daily_summary_hour: Number(document.getElementById('s-summary-hr').value),
+            telegram_expiry_alerts: document.getElementById('s-tg-exp').checked,
+            telegram_daily_summary: document.getElementById('s-tg-daily').checked,
+            browser_notifications: document.getElementById('s-browser-notif').checked,
           }),
         });
         window.__settingsDirty = false;

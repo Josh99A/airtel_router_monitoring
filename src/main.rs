@@ -1,10 +1,13 @@
+mod alerts;
 mod api;
 mod audit;
 mod auth;
 mod db;
 mod models;
+mod planner;
 mod router_zlt;
 
+use alerts::{evaluate_alerts_tick, run_auto_expiry_sweep, TelegramConfig};
 use api::{build_router, run_router_sync, AppState};
 use auth::AuthManager;
 use db::Store;
@@ -52,6 +55,11 @@ async fn main() {
         password: env::var("ROUTER_PASS").unwrap_or_default(),
     };
 
+    let telegram_cfg = TelegramConfig {
+        bot_token: env::var("TELEGRAM_BOT_TOKEN").unwrap_or_default(),
+        chat_id: env::var("TELEGRAM_CHAT_ID").unwrap_or_default(),
+    };
+
     let sync_interval_secs: u64 = env::var("ROUTER_SYNC_INTERVAL_SECS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -63,13 +71,14 @@ async fn main() {
     let state = AppState {
         store,
         router_cfg: router_cfg.clone(),
+        telegram_cfg: telegram_cfg.clone(),
         auth,
         sync_lock: Arc::new(Mutex::new(())),
         events_tx,
         auto_sync_secs: auto_sync_secs.clone(),
     };
 
-    // Dynamic background read-only ZLT X17U sync loop (adjustable live from UI)
+    // 1. Dynamic background read-only ZLT X17U sync loop
     {
         let bg_state = state.clone();
         tokio::spawn(async move {
@@ -98,11 +107,40 @@ async fn main() {
         });
     }
 
+    // 2. Alerts & Batched Auto-Expiry background loop (checks every 60s)
+    {
+        let alert_state = state.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(60));
+            let mut last_expiry_sweep = Instant::now();
+            loop {
+                ticker.tick().await;
+                evaluate_alerts_tick(&alert_state).await;
+
+                if let Ok(settings) = alert_state.store.get_settings() {
+                    if settings.auto_expiry_enabled {
+                        let interval_secs = settings.auto_expiry_interval_mins.max(5) * 60;
+                        if last_expiry_sweep.elapsed() >= Duration::from_secs(interval_secs) {
+                            last_expiry_sweep = Instant::now();
+                            run_auto_expiry_sweep(&alert_state).await;
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     let app = build_router(state);
     info!("Airtel Wi-Fi Manager running at http://{}", bind_addr);
     info!("Database file: {}", db_path);
+    if telegram_cfg.is_configured() {
+        info!("Telegram push alerts configured");
+    }
     if lan_exposed {
-        info!("LAN access enabled (open http://<this-PC-IP>:{} on your phone)", bind_addr.port());
+        info!(
+            "LAN access enabled (open http://<this-PC-IP>:{} on your phone)",
+            bind_addr.port()
+        );
     }
 
     let listener = tokio::net::TcpListener::bind(bind_addr)

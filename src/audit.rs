@@ -186,18 +186,21 @@ mod tests {
                 ZltMacRule {
                     mac: "AA:AA:AA:AA:AA:01".into(),
                     enable_rule: true,
+                    enable_link: true,
                     ippro: "IPV4V6".into(),
                     remark: "M-Exp".into(),
                 },
                 ZltMacRule {
                     mac: "AA:AA:AA:AA:AA:02".into(),
                     enable_rule: false,
+                    enable_link: true,
                     ippro: "IPV4V6".into(),
                     remark: "4h-Walk".into(),
                 },
                 ZltMacRule {
                     mac: "BB:BB:BB:BB:BB:99".into(),
                     enable_rule: true,
+                    enable_link: true,
                     ippro: "IPV4V6".into(),
                     remark: "Unknown".into(),
                 },

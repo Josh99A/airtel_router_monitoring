@@ -1,5 +1,6 @@
 use crate::models::{
-    BandwidthLog, BusinessSettings, Customer, Expense, RouterSnapshot, Sale,
+    AlertRecord, AlertState, BandwidthLog, BusinessSettings, Customer, Expense, RouterSnapshot,
+    RouterWriteLogEntry, Sale,
 };
 use redb::{Database, ReadableTable, TableDefinition};
 use std::path::Path;
@@ -11,6 +12,9 @@ const SALES_TABLE: TableDefinition<&str, &str> = TableDefinition::new("sales");
 const EXPENSES_TABLE: TableDefinition<&str, &str> = TableDefinition::new("expenses");
 const BANDWIDTH_TABLE: TableDefinition<&str, &str> = TableDefinition::new("bandwidth_logs");
 const SNAPSHOT_TABLE: TableDefinition<&str, &str> = TableDefinition::new("router_snapshot");
+const WRITE_LOGS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("router_write_logs");
+const ALERT_STATE_TABLE: TableDefinition<&str, &str> = TableDefinition::new("alert_state");
+const ALERTS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("alerts_history");
 
 #[derive(Clone)]
 pub struct Store {
@@ -20,7 +24,6 @@ pub struct Store {
 impl Store {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self, String> {
         let db = Database::create(path).map_err(|e| format!("failed to open db: {e}"))?;
-        // Ensure all tables exist on startup
         let write_txn = db.begin_write().map_err(|e| e.to_string())?;
         {
             let _ = write_txn.open_table(SETTINGS_TABLE).map_err(|e| e.to_string())?;
@@ -29,6 +32,9 @@ impl Store {
             let _ = write_txn.open_table(EXPENSES_TABLE).map_err(|e| e.to_string())?;
             let _ = write_txn.open_table(BANDWIDTH_TABLE).map_err(|e| e.to_string())?;
             let _ = write_txn.open_table(SNAPSHOT_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(WRITE_LOGS_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(ALERT_STATE_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(ALERTS_TABLE).map_err(|e| e.to_string())?;
         }
         write_txn.commit().map_err(|e| e.to_string())?;
 
@@ -64,7 +70,6 @@ impl Store {
             let c: Customer = serde_json::from_str(val.value()).map_err(|e| e.to_string())?;
             items.push(c);
         }
-        // Sort: expired first, then soonest expiry, then newest
         items.sort_by(|a, b| a.expires_at.cmp(&b.expires_at).then_with(|| b.created_at.cmp(&a.created_at)));
         Ok(items)
     }
@@ -209,5 +214,82 @@ impl Store {
             Some(val) => Ok(Some(serde_json::from_str(val.value()).map_err(|e| e.to_string())?)),
             None => Ok(None),
         }
+    }
+
+    /* ---------- v2 Write Logs ---------- */
+
+    pub fn add_write_log(&self, entry: &RouterWriteLogEntry) -> Result<(), String> {
+        let json = serde_json::to_string(entry).map_err(|e| e.to_string())?;
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut table = write_txn.open_table(WRITE_LOGS_TABLE).map_err(|e| e.to_string())?;
+            table
+                .insert(entry.id.as_str(), json.as_str())
+                .map_err(|e| e.to_string())?;
+        }
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_write_logs(&self) -> Result<Vec<RouterWriteLogEntry>, String> {
+        let read_txn = self.db.begin_read().map_err(|e| e.to_string())?;
+        let table = read_txn.open_table(WRITE_LOGS_TABLE).map_err(|e| e.to_string())?;
+        let mut items = Vec::new();
+        for entry in table.iter().map_err(|e| e.to_string())? {
+            let (_, val) = entry.map_err(|e| e.to_string())?;
+            let log: RouterWriteLogEntry =
+                serde_json::from_str(val.value()).map_err(|e| e.to_string())?;
+            items.push(log);
+        }
+        items.sort_by(|a, b| b.executed_at.cmp(&a.executed_at));
+        Ok(items)
+    }
+
+    /* ---------- v2 Alert State & History ---------- */
+
+    pub fn get_alert_state(&self) -> Result<AlertState, String> {
+        let read_txn = self.db.begin_read().map_err(|e| e.to_string())?;
+        let table = read_txn.open_table(ALERT_STATE_TABLE).map_err(|e| e.to_string())?;
+        match table.get("default").map_err(|e| e.to_string())? {
+            Some(val) => serde_json::from_str(val.value()).map_err(|e| e.to_string()),
+            None => Ok(AlertState::default()),
+        }
+    }
+
+    pub fn save_alert_state(&self, state: &AlertState) -> Result<(), String> {
+        let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut table = write_txn.open_table(ALERT_STATE_TABLE).map_err(|e| e.to_string())?;
+            table.insert("default", json.as_str()).map_err(|e| e.to_string())?;
+        }
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn add_alert(&self, alert: &AlertRecord) -> Result<(), String> {
+        let json = serde_json::to_string(alert).map_err(|e| e.to_string())?;
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut table = write_txn.open_table(ALERTS_TABLE).map_err(|e| e.to_string())?;
+            table
+                .insert(alert.id.as_str(), json.as_str())
+                .map_err(|e| e.to_string())?;
+        }
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_alerts(&self) -> Result<Vec<AlertRecord>, String> {
+        let read_txn = self.db.begin_read().map_err(|e| e.to_string())?;
+        let table = read_txn.open_table(ALERTS_TABLE).map_err(|e| e.to_string())?;
+        let mut items = Vec::new();
+        for entry in table.iter().map_err(|e| e.to_string())? {
+            let (_, val) = entry.map_err(|e| e.to_string())?;
+            let a: AlertRecord = serde_json::from_str(val.value()).map_err(|e| e.to_string())?;
+            items.push(a);
+        }
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
     }
 }

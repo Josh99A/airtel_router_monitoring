@@ -1,12 +1,14 @@
+use crate::alerts::{dispatch_alert, TelegramConfig};
 use crate::audit::compute_whitelist_audit;
 use crate::auth::{
     require_auth_middleware, session_clear_cookie_header, session_set_cookie_header, AuthManager,
 };
 use crate::db::Store;
 use crate::models::{
-    normalize_mac, BandwidthLog, BusinessSettings, Customer, CustomerType, Expense, RouterSnapshot,
-    Sale, WhitelistAudit,
+    normalize_mac, AlertRecord, BandwidthLog, BusinessSettings, Customer, CustomerType, Expense,
+    RouterSnapshot, RouterWriteAction, RouterWriteLogEntry, RouterWritePlan, Sale, WhitelistAudit,
 };
+use crate::planner::build_router_write_plan;
 use crate::router_zlt::{RouterConfig, ZltClient};
 use axum::{
     extract::{Path, State},
@@ -22,7 +24,7 @@ use axum::{
 use chrono::{Datelike, Duration, Local, Utc};
 use futures_util::stream::{self, Stream};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -36,6 +38,7 @@ const INDEX_HTML: &str = include_str!("ui/index.html");
 pub struct AppState {
     pub store: Store,
     pub router_cfg: RouterConfig,
+    pub telegram_cfg: TelegramConfig,
     pub auth: AuthManager,
     pub sync_lock: Arc<Mutex<()>>,
     pub events_tx: broadcast::Sender<String>,
@@ -70,8 +73,14 @@ pub fn build_router(state: AppState) -> Router {
             get(list_bandwidth).post(create_bandwidth_log),
         )
         .route("/api/settings", get(get_settings).put(update_settings))
+        .route(
+            "/api/settings/protected-macs/toggle",
+            post(toggle_protected_mac),
+        )
         .route("/api/router/sync", post(trigger_router_sync))
+        .route("/api/router/apply", post(apply_router_plan))
         .route("/api/router/auto-sync", put(set_auto_sync))
+        .route("/api/alerts/test", post(send_test_alert))
         .route("/api/export/json", get(export_json))
         .route("/api/export/sales.csv", get(export_sales_csv))
         .layer(middleware::from_fn_with_state(
@@ -136,8 +145,12 @@ async fn sse_events(
     let stream = stream::unfold(rx, |mut rx| async move {
         loop {
             match rx.recv().await {
-                Ok(kind) => {
-                    let ev = Event::default().event("update").data(kind);
+                Ok(msg) => {
+                    let ev = if let Some(json_payload) = msg.strip_prefix("alert:") {
+                        Event::default().event("alert").data(json_payload.to_string())
+                    } else {
+                        Event::default().event("update").data(msg)
+                    };
                     return Some((Ok(ev), rx));
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -195,6 +208,7 @@ struct DashboardResponse {
     now_utc: chrono::DateTime<Utc>,
     settings: BusinessSettings,
     router_configured: bool,
+    telegram_configured: bool,
     auth_enabled: bool,
     lan_exposed: bool,
     auto_sync_secs: u64,
@@ -206,6 +220,9 @@ struct DashboardResponse {
     bandwidth_logs: Vec<BandwidthLog>,
     router_snapshot: Option<RouterSnapshot>,
     whitelist_audit: Option<WhitelistAudit>,
+    write_plan: Option<RouterWritePlan>,
+    write_logs: Vec<RouterWriteLogEntry>,
+    alerts: Vec<AlertRecord>,
 }
 
 #[derive(Serialize)]
@@ -272,6 +289,8 @@ async fn get_dashboard(
     let expenses = state.store.list_expenses().map_err(internal_err)?;
     let bandwidth_logs = state.store.list_bandwidth_logs().map_err(internal_err)?;
     let router_snapshot = state.store.get_router_snapshot().map_err(internal_err)?;
+    let write_logs = state.store.list_write_logs().map_err(internal_err)?;
+    let alerts = state.store.list_alerts().map_err(internal_err)?;
 
     let mut active_customers = 0usize;
     let mut expiring_soon = 0usize;
@@ -360,6 +379,10 @@ async fn get_dashboard(
         .filter(|s| s.ok)
         .map(|s| compute_whitelist_audit(&customers, s, now));
 
+    let write_plan = router_snapshot
+        .as_ref()
+        .map(|s| build_router_write_plan(&customers, s, &settings, now, false));
+
     let router_slots_used = router_snapshot
         .as_ref()
         .filter(|s| s.ok)
@@ -389,6 +412,7 @@ async fn get_dashboard(
         now_utc: now,
         settings,
         router_configured: state.router_cfg.is_configured(),
+        telegram_configured: state.telegram_cfg.is_configured(),
         auth_enabled: state.auth.is_enabled(),
         lan_exposed: state.auth.lan_exposed,
         auto_sync_secs: state.auto_sync_secs.load(Ordering::Relaxed),
@@ -400,6 +424,9 @@ async fn get_dashboard(
         bandwidth_logs: bandwidth_logs.into_iter().take(60).collect(),
         router_snapshot,
         whitelist_audit,
+        write_plan,
+        write_logs: write_logs.into_iter().take(30).collect(),
+        alerts: alerts.into_iter().take(30).collect(),
     }))
 }
 
@@ -692,11 +719,56 @@ async fn get_settings(
 
 async fn update_settings(
     State(state): State<AppState>,
-    Json(settings): Json<BusinessSettings>,
+    Json(mut settings): Json<BusinessSettings>,
 ) -> Result<Json<BusinessSettings>, (StatusCode, Json<serde_json::Value>)> {
+    // Normalize and deduplicate protected MACs
+    let mut seen = HashSet::new();
+    settings.protected_macs = settings
+        .protected_macs
+        .into_iter()
+        .map(|m| normalize_mac(&m))
+        .filter(|m| !m.is_empty() && seen.insert(m.clone()))
+        .collect();
+    settings.auto_expiry_interval_mins = settings.auto_expiry_interval_mins.max(5);
+    settings.expiry_grace_minutes = settings.expiry_grace_minutes.max(0);
+    settings.daily_summary_hour = settings.daily_summary_hour.min(23);
+
     state.store.save_settings(&settings).map_err(internal_err)?;
     state.notify("settings");
     Ok(Json(settings))
+}
+
+#[derive(Deserialize)]
+struct ToggleProtectedReq {
+    mac: String,
+}
+
+async fn toggle_protected_mac(
+    State(state): State<AppState>,
+    Json(req): Json<ToggleProtectedReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let mac = normalize_mac(&req.mac);
+    if mac.is_empty() {
+        return Err(bad_request("Valid MAC address required"));
+    }
+    let mut settings = state.store.get_settings().map_err(internal_err)?;
+    let existed = settings
+        .protected_macs
+        .iter()
+        .any(|m| normalize_mac(m) == mac);
+    if existed {
+        settings
+            .protected_macs
+            .retain(|m| normalize_mac(m) != mac);
+    } else {
+        settings.protected_macs.push(mac.clone());
+    }
+    state.store.save_settings(&settings).map_err(internal_err)?;
+    state.notify("settings");
+    Ok(Json(serde_json::json!({
+        "mac": mac,
+        "protected": !existed
+    })))
 }
 
 #[derive(Deserialize)]
@@ -708,7 +780,6 @@ async fn set_auto_sync(
     State(state): State<AppState>,
     Json(req): Json<AutoSyncReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    // Allow 0 (off) or >= 60s to avoid kicking out manual router logins
     if req.interval_secs != 0 && req.interval_secs < 60 {
         return Err(bad_request("Auto-sync interval must be 0 (off) or at least 60 seconds"));
     }
@@ -755,6 +826,136 @@ async fn trigger_router_sync(
         .map_err(internal_err)
 }
 
+/// Shared guarded execution path for both manual 1-Click Apply and scheduled Auto-Expiry.
+pub async fn execute_router_actions(
+    state: &AppState,
+    actions: Vec<RouterWriteAction>,
+    trigger: &str,
+) -> Result<(RouterSnapshot, RouterWriteLogEntry), String> {
+    let _guard = state.sync_lock.lock().await;
+    let settings = state.store.get_settings()?;
+    let client = ZltClient::new(state.router_cfg.clone())?;
+
+    let action_lines: Vec<String> = actions
+        .iter()
+        .map(|a| format!("{:?} {} ({})", a.kind, a.customer_name, a.mac))
+        .collect();
+
+    let res = client
+        .apply_mac_whitelist_actions(
+            &actions,
+            &settings.protected_macs,
+            settings.whitelist_slot_limit,
+        )
+        .await;
+
+    match res {
+        Ok(snap) => {
+            state.store.save_router_snapshot(&snap)?;
+            let log = RouterWriteLogEntry {
+                id: Uuid::new_v4().to_string(),
+                executed_at: Utc::now(),
+                trigger: trigger.to_string(),
+                ok: true,
+                summary: format!(
+                    "Applied {} action(s) · router now at {}/{} slots",
+                    actions.len(),
+                    snap.whitelist_count,
+                    settings.whitelist_slot_limit
+                ),
+                error: None,
+                actions_count: actions.len(),
+                actions: action_lines,
+            };
+            state.store.add_write_log(&log)?;
+            state.notify("router");
+            Ok((snap, log))
+        }
+        Err(err) => {
+            let log = RouterWriteLogEntry {
+                id: Uuid::new_v4().to_string(),
+                executed_at: Utc::now(),
+                trigger: trigger.to_string(),
+                ok: false,
+                summary: format!("Failed applying {} action(s)", actions.len()),
+                error: Some(err.clone()),
+                actions_count: actions.len(),
+                actions: action_lines,
+            };
+            let _ = state.store.add_write_log(&log);
+            state.notify("router");
+            Err(err)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ApplyRouterPlanReq {
+    action_ids: Vec<String>,
+}
+
+async fn apply_router_plan(
+    State(state): State<AppState>,
+    Json(req): Json<ApplyRouterPlanReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if req.action_ids.is_empty() {
+        return Err(bad_request("Select at least one action to apply."));
+    }
+    let settings = state.store.get_settings().map_err(internal_err)?;
+    let customers = state.store.list_customers().map_err(internal_err)?;
+    let snap = state
+        .store
+        .get_router_snapshot()
+        .map_err(internal_err)?
+        .ok_or_else(|| bad_request("Sync the router first before applying writes."))?;
+
+    let plan = build_router_write_plan(&customers, &snap, &settings, Utc::now(), false);
+    if !plan.can_apply {
+        return Err(bad_request(
+            plan.block_reason
+                .as_deref()
+                .unwrap_or("Router write plan cannot be applied"),
+        ));
+    }
+
+    let wanted: HashSet<&str> = req.action_ids.iter().map(|s| s.as_str()).collect();
+    let selected: Vec<RouterWriteAction> = plan
+        .actions
+        .into_iter()
+        .filter(|a| wanted.contains(a.id.as_str()))
+        .collect();
+
+    if selected.is_empty() {
+        return Err(bad_request(
+            "None of the selected actions are still pending. Refresh and try again.",
+        ));
+    }
+
+    let (new_snap, log) = execute_router_actions(&state, selected, "manual_apply")
+        .await
+        .map_err(internal_err)?;
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "snapshot": new_snap,
+        "write_log": log
+    })))
+}
+
+async fn send_test_alert(
+    State(state): State<AppState>,
+) -> Result<Json<AlertRecord>, (StatusCode, Json<serde_json::Value>)> {
+    let rec = dispatch_alert(
+        &state,
+        "test",
+        "Wi-Fi Desk Test Alert",
+        "Notifications are connected! You will receive deduplicated expiry alerts (after your grace period) and the daily summary.",
+        true,
+    )
+    .await;
+    Ok(Json(rec))
+}
+
 async fn export_json(
     State(state): State<AppState>,
 ) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
@@ -765,6 +966,7 @@ async fn export_json(
         "sales": state.store.list_sales().map_err(internal_err)?,
         "expenses": state.store.list_expenses().map_err(internal_err)?,
         "bandwidth_logs": state.store.list_bandwidth_logs().map_err(internal_err)?,
+        "write_logs": state.store.list_write_logs().map_err(internal_err)?,
     });
     let body = serde_json::to_string_pretty(&payload).map_err(|e| internal_err(e.to_string()))?;
     Ok((

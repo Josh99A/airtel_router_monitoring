@@ -1,4 +1,7 @@
-use crate::models::{normalize_mac, RouterSnapshot, ZltConnectedDevice, ZltMacRule};
+use crate::models::{
+    normalize_mac, RouterSnapshot, RouterWriteAction, ZltConnectedDevice, ZltMacRule,
+};
+use crate::planner::apply_actions_to_rules;
 use chrono::Utc;
 use md5::{Digest, Md5};
 use reqwest::Client;
@@ -23,8 +26,8 @@ impl RouterConfig {
     }
 }
 
-/// Strictly read-only client for the Airtel Smart Connect ZLT X17U (firmware 4.2.12).
-/// Never issues MAC-write, Wi-Fi, WAN, ODU, reboot, or factory-reset commands.
+/// Client for the Airtel Smart Connect ZLT X17U (firmware 4.2.12).
+/// Supports read-only sync AND guarded atomic MAC whitelist writes (never touches ODU/WAN/Wi-Fi/reboot).
 pub struct ZltClient {
     http: Client,
     cfg: RouterConfig,
@@ -34,7 +37,7 @@ impl ZltClient {
     pub fn new(cfg: RouterConfig) -> Result<Self, String> {
         let http = Client::builder()
             .http1_only()
-            .timeout(Duration::from_secs(12))
+            .timeout(Duration::from_secs(15))
             .build()
             .map_err(|e| format!("failed to build HTTP client: {e}"))?;
         Ok(Self { http, cfg })
@@ -64,7 +67,6 @@ impl ZltClient {
             return Err(format!("[{step}] router HTTP {status}"));
         }
 
-        // ZLT X17U SPA strips any leading prefix before the first '{'
         let start = text
             .find('{')
             .ok_or_else(|| format!("[{step}] router returned non-JSON response"))?;
@@ -98,7 +100,6 @@ impl ZltClient {
     }
 
     async fn login(&self) -> Result<String, String> {
-        // Step 1: Fetch login challenge token
         let challenge = self
             .post_cgi(
                 "login_challenge",
@@ -115,23 +116,18 @@ impl ZltClient {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "[login_challenge] missing login challenge token".to_string())?;
 
-        // Step 2: Generate temporary 64-char hex sessionId matching SPA (md5 + md5)
         let temp_session_id = generate_temp_session_id();
 
-        // Step 3: Attempt pre-login CSRF token fetch; if router rejects unauthenticated CSRF fetch
-        // (NO_AUTH), fall back cleanly to the challenge login_token without aborting login.
         let post_token = match self.get_csrf_token("csrf_pre_login", &temp_session_id).await {
             Ok(tok) => tok,
             Err(_) => login_token.to_string(),
         };
 
-        // Step 4: Hash password as lowercase hex sha256(login_token + password)
         let mut hasher = Sha256::new();
         hasher.update(login_token.as_bytes());
         hasher.update(self.cfg.password.as_bytes());
         let passwd_hex = hex::encode(hasher.finalize());
 
-        // Step 5: Login (single attempt to avoid triggering router lockout)
         let login_res = self
             .post_cgi(
                 "login_post",
@@ -164,7 +160,6 @@ impl ZltClient {
             return Err(format!("[login_post] router login failed: {msg}"));
         }
 
-        // Prefer router-returned sessionId, falling back to temp_session_id if router binds it directly
         let active_session = login_res
             .get("sessionId")
             .and_then(|v| v.as_str())
@@ -233,7 +228,6 @@ impl ZltClient {
         };
 
         let result = self.read_all_authenticated(&session_id).await;
-        // Always release the single router admin session when done
         self.logout(&session_id).await;
 
         match result {
@@ -257,8 +251,140 @@ impl ZltClient {
         }
     }
 
+    /// Atomically reads the live MAC whitelist, verifies Whitelist mode & Protected MAC guardrails,
+    /// writes the updated MAC filter table (`POST cmd: 23`), invokes `u_apply`, re-reads state, and logs out cleanly.
+    pub async fn apply_mac_whitelist_actions(
+        &self,
+        actions: &[RouterWriteAction],
+        protected_macs: &[String],
+        slot_limit: usize,
+    ) -> Result<RouterSnapshot, String> {
+        if !self.cfg.is_configured() {
+            return Err("Router credentials not configured in .env".to_string());
+        }
+        if actions.is_empty() {
+            return Err("No router actions selected to apply".to_string());
+        }
+
+        let session_id = self.login().await?;
+        let outcome = self
+            .write_and_apply_authenticated(&session_id, actions, protected_macs, slot_limit)
+            .await;
+        self.logout(&session_id).await;
+        outcome
+    }
+
+    async fn write_and_apply_authenticated(
+        &self,
+        session_id: &str,
+        actions: &[RouterWriteAction],
+        protected_macs: &[String],
+        slot_limit: usize,
+    ) -> Result<RouterSnapshot, String> {
+        // 1. Re-verify Whitelist mode live before touching anything
+        let mode_val = self
+            .post_cgi(
+                "verify_mac_mode",
+                json!({
+                    "cmd": 28,
+                    "method": "GET",
+                    "sessionId": session_id
+                }),
+            )
+            .await?;
+        let mode = parse_filter_mode(&mode_val);
+        if mode != "Whitelist" {
+            return Err(format!(
+                "Aborted write: router is in '{mode}' mode instead of 'Whitelist'"
+            ));
+        }
+
+        // 2. Fetch live MAC rules array so we never clobber untracked entries
+        let rules_val = self
+            .post_cgi(
+                "read_live_mac_rules",
+                json!({
+                    "cmd": 23,
+                    "method": "GET",
+                    "getfun": true,
+                    "sessionId": session_id
+                }),
+            )
+            .await?;
+        let live_rules = parse_mac_rules(&rules_val);
+
+        // 3. Apply guarded diff onto live array
+        let next_rules = apply_actions_to_rules(&live_rules, actions, protected_macs, slot_limit)?;
+
+        // 4. Serialize in exact ZLT X17U filteringRules format
+        let datas: Vec<Value> = next_rules
+            .iter()
+            .map(|r| {
+                json!({
+                    "enableRule": r.enable_rule,
+                    "enableLink": true,
+                    "ippro": if r.ippro.is_empty() { "IPV4V6" } else { r.ippro.as_str() },
+                    "mac": normalize_mac(&r.mac),
+                    "remark": r.remark
+                })
+            })
+            .collect();
+
+        // 5. Fetch fresh CSRF token and POST cmd: 23 (save MAC filter rules)
+        let csrf_save = self.get_csrf_token("csrf_mac_save", session_id).await?;
+        let save_res = self
+            .post_cgi(
+                "save_mac_rules",
+                json!({
+                    "cmd": 23,
+                    "method": "POST",
+                    "sessionId": session_id,
+                    "token": csrf_save,
+                    "success": true,
+                    "datas": datas
+                }),
+            )
+            .await?;
+        if !save_res
+            .get("success")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            return Err(format!(
+                "[save_mac_rules] router rejected MAC whitelist save: {}",
+                save_res
+            ));
+        }
+
+        // 6. Refresh CSRF token and invoke u_apply ("06df6e71-3091-4fd3-98c4-759127d0f366")
+        let csrf_apply = self.get_csrf_token("csrf_mac_apply", session_id).await?;
+        let apply_res = self
+            .post_cgi(
+                "apply_firewall",
+                json!({
+                    "cmd": "06df6e71-3091-4fd3-98c4-759127d0f366",
+                    "method": "POST",
+                    "sessionId": session_id,
+                    "token": csrf_apply
+                }),
+            )
+            .await?;
+        if !apply_res
+            .get("success")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            return Err(format!(
+                "[apply_firewall] MAC rules saved, but firewall apply failed: {}",
+                apply_res
+            ));
+        }
+
+        // 7. Re-read fresh snapshot so dashboard reflects live post-apply state
+        self.read_all_authenticated(session_id).await
+    }
+
     async fn read_all_authenticated(&self, session_id: &str) -> Result<RouterSnapshot, String> {
-        // 1. Primary APN byte counters
         let apn = self
             .post_cgi(
                 "apn_info",
@@ -274,7 +400,6 @@ impl ZltClient {
         let apn_tx_bytes = json_u64(&apn, "wan_tx_bytes");
         let apn_total_gb = (apn_rx_bytes.saturating_add(apn_tx_bytes) as f64) / 1_073_741_824.0;
 
-        // 2. Connected devices (DHCP + 2.4G + 5G Wi-Fi)
         let clients_val = self
             .post_cgi(
                 "connected_devices",
@@ -287,7 +412,6 @@ impl ZltClient {
             .await?;
         let connected_devices = parse_connected_devices(&clients_val);
 
-        // 3. MAC filter mode (cmd: 28)
         let mode_val = self
             .post_cgi(
                 "mac_filter_mode",
@@ -300,7 +424,6 @@ impl ZltClient {
             .await?;
         let whitelist_mode = parse_filter_mode(&mode_val);
 
-        // 4. MAC filter rules list (cmd: 23, getfun: true)
         let rules_val = self
             .post_cgi(
                 "mac_filter_rules",
@@ -384,11 +507,16 @@ fn parse_mac_rules(val: &Value) -> Vec<ZltMacRule> {
                 .get("enableRule")
                 .and_then(|b| b.as_bool())
                 .unwrap_or(false);
+            let enable_link = item
+                .get("enableLink")
+                .and_then(|b| b.as_bool())
+                .unwrap_or(true);
             let ippro = json_str(item, "ippro");
             let remark = json_str(item, "remark");
             Some(ZltMacRule {
                 mac,
                 enable_rule,
+                enable_link,
                 ippro,
                 remark,
             })

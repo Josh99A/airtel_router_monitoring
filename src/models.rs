@@ -1,5 +1,6 @@
 use chrono::{DateTime, Duration, Local, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -25,6 +26,19 @@ pub struct PackageDef {
     pub default_customer_type: CustomerType,
 }
 
+fn default_grace_mins() -> i64 {
+    10
+}
+fn default_auto_expiry_interval_mins() -> u64 {
+    15
+}
+fn default_true() -> bool {
+    true
+}
+fn default_summary_hour() -> u32 {
+    21
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BusinessSettings {
     pub airtel_monthly_cost_ugx: i64,
@@ -34,6 +48,28 @@ pub struct BusinessSettings {
     pub whitelist_slot_limit: usize,
     pub packages: Vec<PackageDef>,
     pub whatsapp_country_code: String,
+
+    // v2: Router write guardrails & automation settings (all backwards-compatible with v1 DB!)
+    #[serde(default)]
+    pub protected_macs: Vec<String>,
+    #[serde(default = "default_grace_mins")]
+    pub expiry_grace_minutes: i64,
+    #[serde(default)]
+    pub auto_expiry_enabled: bool,
+    #[serde(default = "default_auto_expiry_interval_mins")]
+    pub auto_expiry_interval_mins: u64,
+    #[serde(default = "default_true")]
+    pub auto_reclaim_walkin: bool,
+
+    // v2: Alert preferences
+    #[serde(default = "default_summary_hour")]
+    pub daily_summary_hour: u32,
+    #[serde(default = "default_true")]
+    pub telegram_expiry_alerts: bool,
+    #[serde(default = "default_true")]
+    pub telegram_daily_summary: bool,
+    #[serde(default = "default_true")]
+    pub browser_notifications: bool,
 }
 
 impl Default for BusinessSettings {
@@ -75,6 +111,15 @@ impl Default for BusinessSettings {
                     default_customer_type: CustomerType::Regular,
                 },
             ],
+            protected_macs: vec![],
+            expiry_grace_minutes: default_grace_mins(),
+            auto_expiry_enabled: false,
+            auto_expiry_interval_mins: default_auto_expiry_interval_mins(),
+            auto_reclaim_walkin: true,
+            daily_summary_hour: default_summary_hour(),
+            telegram_expiry_alerts: true,
+            telegram_daily_summary: true,
+            browser_notifications: true,
         }
     }
 }
@@ -103,6 +148,14 @@ impl Customer {
         match self.expires_at {
             Some(exp) if exp > now => exp - now <= Duration::hours(24),
             _ => false,
+        }
+    }
+
+    /// True when the customer has expired AND passed the configured grace period.
+    pub fn is_past_grace_at(&self, now: DateTime<Utc>, grace_minutes: i64) -> bool {
+        match self.expires_at {
+            Some(exp) => now >= exp + Duration::minutes(grace_minutes.max(0)),
+            None => false,
         }
     }
 
@@ -190,6 +243,8 @@ pub struct BandwidthLog {
 pub struct ZltMacRule {
     pub mac: String,
     pub enable_rule: bool,
+    #[serde(default = "default_true")]
+    pub enable_link: bool,
     pub ippro: String,
     pub remark: String,
 }
@@ -241,6 +296,79 @@ pub struct RouterSnapshot {
     pub connected_devices: Vec<ZltConnectedDevice>,
 }
 
+/* ---------- v2 Router Write Plan & Logs ---------- */
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RouterWriteActionKind {
+    Add,
+    Enable,
+    Disable,
+    Delete,
+    ReclaimDelete,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouterWriteAction {
+    pub id: String,
+    pub kind: RouterWriteActionKind,
+    pub mac: String,
+    pub customer_id: Option<String>,
+    pub customer_name: String,
+    pub customer_type: CustomerType,
+    pub target_remark: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouterWritePlan {
+    pub generated_at: DateTime<Utc>,
+    pub whitelist_mode: String,
+    pub can_apply: bool,
+    pub block_reason: Option<String>,
+    pub current_slots: usize,
+    pub projected_slots: usize,
+    pub slot_limit: usize,
+    pub blocked_by_slot_cap: Vec<String>,
+    pub skipped_protected: Vec<String>,
+    pub actions: Vec<RouterWriteAction>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouterWriteLogEntry {
+    pub id: String,
+    pub executed_at: DateTime<Utc>,
+    pub trigger: String,
+    pub ok: bool,
+    pub summary: String,
+    pub error: Option<String>,
+    pub actions_count: usize,
+    pub actions: Vec<String>,
+}
+
+/* ---------- v2 Alerts & Deduplication ---------- */
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AlertState {
+    /// customer_id -> expires_at already alerted so each expiry alerts strictly once
+    #[serde(default)]
+    pub notified_expiries: HashMap<String, DateTime<Utc>>,
+    /// Local YYYY-MM-DD of the last sent daily summary
+    #[serde(default)]
+    pub last_daily_summary_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlertRecord {
+    pub id: String,
+    pub created_at: DateTime<Utc>,
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    pub telegram_sent: bool,
+    pub telegram_error: Option<String>,
+}
+
 /// Normalize MAC address to uppercase colon-separated `AA:BB:CC:DD:EE:FF`.
 pub fn normalize_mac(raw: &str) -> String {
     let hex_only: String = raw
@@ -271,5 +399,27 @@ mod tests {
         assert_eq!(normalize_mac("aa-bb-cc-dd-ee-ff"), "AA:BB:CC:DD:EE:FF");
         assert_eq!(normalize_mac("aabb.ccdd.eeff"), "AA:BB:CC:DD:EE:FF");
         assert_eq!(normalize_mac(" AA:bb:11:22:33:44 "), "AA:BB:11:22:33:44");
+    }
+
+    #[test]
+    fn respects_grace_period() {
+        let now = Utc::now();
+        let mut c = Customer {
+            id: "1".into(),
+            name: "Alice".into(),
+            phone: String::new(),
+            mac: "AA:BB:CC:DD:EE:01".into(),
+            customer_type: CustomerType::WalkIn,
+            current_package_code: Some("4h".into()),
+            current_package_label: None,
+            activated_at: None,
+            expires_at: Some(now - Duration::minutes(5)),
+            notes: String::new(),
+            created_at: now,
+        };
+        assert!(!c.is_active_at(now));
+        assert!(!c.is_past_grace_at(now, 10));
+        c.expires_at = Some(now - Duration::minutes(11));
+        assert!(c.is_past_grace_at(now, 10));
     }
 }
