@@ -331,7 +331,32 @@ pub struct RouterWritePlan {
     pub slot_limit: usize,
     pub blocked_by_slot_cap: Vec<String>,
     pub skipped_protected: Vec<String>,
+    #[serde(default)]
+    pub skipped_conflicts: Vec<String>,
     pub actions: Vec<RouterWriteAction>,
+}
+
+/* ---------- v2.1 Intermittent-PC Safeguards (Conflicts & Catch-Up) ---------- */
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalConflict {
+    pub mac: String,
+    pub customer_id: Option<String>,
+    pub customer_name: Option<String>,
+    pub change_kind: String, // "re_enabled", "remark_changed", "added_externally", "removed_externally"
+    pub previous_summary: String,
+    pub current_summary: String,
+    pub detected_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CatchUpSummary {
+    pub woke_at: DateTime<Utc>,
+    pub last_seen_at: DateTime<Utc>,
+    pub offline_minutes: i64,
+    pub expired_while_away: Vec<String>,
+    pub external_changes: Vec<ExternalConflict>,
+    pub dismissed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

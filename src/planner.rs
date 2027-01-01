@@ -1,23 +1,118 @@
 use crate::models::{
-    normalize_mac, BusinessSettings, Customer, CustomerType, RouterSnapshot, RouterWriteAction,
-    RouterWriteActionKind, RouterWritePlan, ZltMacRule,
+    normalize_mac, BusinessSettings, Customer, CustomerType, ExternalConflict, RouterSnapshot,
+    RouterWriteAction, RouterWriteActionKind, RouterWritePlan, ZltMacRule,
 };
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
+
+/// Compares a previously known good router snapshot against a freshly synced snapshot
+/// to detect edits performed directly on `192.168.1.1` (e.g., from a phone while the PC was off).
+pub fn detect_external_router_changes(
+    prev: &RouterSnapshot,
+    curr: &RouterSnapshot,
+    customers: &[Customer],
+    now: DateTime<Utc>,
+) -> Vec<ExternalConflict> {
+    if !prev.ok || !curr.ok {
+        return vec![];
+    }
+
+    let prev_map: HashMap<String, &ZltMacRule> = prev
+        .whitelist_rules
+        .iter()
+        .map(|r| (normalize_mac(&r.mac), r))
+        .collect();
+    let curr_map: HashMap<String, &ZltMacRule> = curr
+        .whitelist_rules
+        .iter()
+        .map(|r| (normalize_mac(&r.mac), r))
+        .collect();
+    let cust_map: HashMap<String, &Customer> = customers
+        .iter()
+        .map(|c| (normalize_mac(&c.mac), c))
+        .collect();
+
+    let mut changes = Vec::new();
+
+    for (mac, c_rule) in &curr_map {
+        let cust = cust_map.get(mac).copied();
+        match prev_map.get(mac) {
+            Some(p_rule) => {
+                // Re-enabled externally (classic "renewed on phone while PC was off" case!)
+                if !p_rule.enable_rule && c_rule.enable_rule {
+                    changes.push(ExternalConflict {
+                        mac: mac.clone(),
+                        customer_id: cust.map(|c| c.id.clone()),
+                        customer_name: cust.map(|c| c.name.clone()),
+                        change_kind: "re_enabled".into(),
+                        previous_summary: format!("Off ({})", p_rule.remark),
+                        current_summary: format!("On ({})", c_rule.remark),
+                        detected_at: now,
+                    });
+                } else if p_rule.remark.trim() != c_rule.remark.trim() {
+                    changes.push(ExternalConflict {
+                        mac: mac.clone(),
+                        customer_id: cust.map(|c| c.id.clone()),
+                        customer_name: cust.map(|c| c.name.clone()),
+                        change_kind: "remark_changed".into(),
+                        previous_summary: format!("Remark '{}'", p_rule.remark),
+                        current_summary: format!("Remark '{}'", c_rule.remark),
+                        detected_at: now,
+                    });
+                }
+            }
+            None => {
+                changes.push(ExternalConflict {
+                    mac: mac.clone(),
+                    customer_id: cust.map(|c| c.id.clone()),
+                    customer_name: cust.map(|c| c.name.clone()),
+                    change_kind: "added_externally".into(),
+                    previous_summary: "Not in whitelist".into(),
+                    current_summary: format!(
+                        "{} ({})",
+                        if c_rule.enable_rule { "On" } else { "Off" },
+                        c_rule.remark
+                    ),
+                    detected_at: now,
+                });
+            }
+        }
+    }
+
+    for (mac, p_rule) in &prev_map {
+        if !curr_map.contains_key(mac) {
+            let cust = cust_map.get(mac).copied();
+            changes.push(ExternalConflict {
+                mac: mac.clone(),
+                customer_id: cust.map(|c| c.id.clone()),
+                customer_name: cust.map(|c| c.name.clone()),
+                change_kind: "removed_externally".into(),
+                previous_summary: format!("Was in whitelist ({})", p_rule.remark),
+                current_summary: "Removed on router".into(),
+                detected_at: now,
+            });
+        }
+    }
+
+    changes
+}
 
 /// Computes a safe dry-run write plan comparing the customer DB against a live ZLT X17U snapshot.
 ///
 /// Guardrails enforced:
 /// 1. Refuses to write unless router is confirmed in "Whitelist" mode.
 /// 2. NEVER disables or deletes any MAC in `settings.protected_macs`.
-/// 3. NEVER touches untracked router MACs (strictly DB-only scope).
-/// 4. Respects `settings.expiry_grace_minutes` (default 10m) before flagging expired actions.
-/// 5. If adding a newly paid customer at 32/32 slots and `auto_reclaim_walkin` is true, reclaims
-///    the oldest expired Walk-in (past grace, non-protected) first; otherwise stops cleanly.
+/// 3. NEVER disables or deletes any MAC with an unresolved external-change conflict
+///    (prevents accidentally cutting off a customer renewed manually from your phone while PC was off).
+/// 4. NEVER touches untracked router MACs (strictly DB-only scope).
+/// 5. Respects `settings.expiry_grace_minutes` (default 10m) before flagging expired actions.
+/// 6. If adding a newly paid customer at 32/32 slots and `auto_reclaim_walkin` is true, reclaims
+///    the oldest expired Walk-in (non-protected, non-conflicted) first; otherwise stops cleanly.
 pub fn build_router_write_plan(
     customers: &[Customer],
     snapshot: &RouterSnapshot,
     settings: &BusinessSettings,
+    external_conflicts: &HashMap<String, ExternalConflict>,
     now: DateTime<Utc>,
     expiry_only: bool,
 ) -> RouterWritePlan {
@@ -35,6 +130,7 @@ pub fn build_router_write_plan(
             slot_limit,
             blocked_by_slot_cap: vec![],
             skipped_protected: vec![],
+            skipped_conflicts: vec![],
             actions: vec![],
         };
     }
@@ -53,6 +149,7 @@ pub fn build_router_write_plan(
             slot_limit,
             blocked_by_slot_cap: vec![],
             skipped_protected: vec![],
+            skipped_conflicts: vec![],
             actions: vec![],
         };
     }
@@ -64,6 +161,12 @@ pub fn build_router_write_plan(
         .filter(|m| !m.is_empty())
         .collect();
 
+    let conflicted: HashSet<String> = external_conflicts
+        .keys()
+        .map(|m| normalize_mac(m))
+        .filter(|m| !m.is_empty())
+        .collect();
+
     let mut router_by_mac: HashMap<String, &ZltMacRule> = HashMap::new();
     for r in &snapshot.whitelist_rules {
         router_by_mac.insert(normalize_mac(&r.mac), r);
@@ -71,6 +174,7 @@ pub fn build_router_write_plan(
 
     let mut actions: Vec<RouterWriteAction> = Vec::new();
     let mut skipped_protected: Vec<String> = Vec::new();
+    let mut skipped_conflicts: Vec<String> = Vec::new();
     let mut blocked_by_slot_cap: Vec<String> = Vec::new();
     let mut deleted_macs: HashSet<String> = HashSet::new();
 
@@ -86,6 +190,14 @@ pub fn build_router_write_plan(
 
         if protected.contains(&mac) {
             skipped_protected.push(format!("{} ({})", c.name, mac));
+            continue;
+        }
+
+        if conflicted.contains(&mac) {
+            skipped_conflicts.push(format!(
+                "{} ({}) — changed manually on router while PC was offline",
+                c.name, mac
+            ));
             continue;
         }
 
@@ -140,6 +252,7 @@ pub fn build_router_write_plan(
                     && c.expires_at.map(|e| e <= now).unwrap_or(false)
                     && !mac.is_empty()
                     && !protected.contains(&mac)
+                    && !conflicted.contains(&mac)
                     && !deleted_macs.contains(&mac)
                     && router_by_mac.contains_key(&mac)
             })
@@ -225,6 +338,7 @@ pub fn build_router_write_plan(
         slot_limit,
         blocked_by_slot_cap,
         skipped_protected,
+        skipped_conflicts,
         actions,
     }
 }
@@ -399,7 +513,7 @@ mod tests {
             connected_devices: vec![],
         };
 
-        let plan = build_router_write_plan(&customers, &snap, &settings, now, false);
+        let plan = build_router_write_plan(&customers, &snap, &settings, &HashMap::new(), now, false);
         assert!(plan.can_apply);
         assert_eq!(plan.skipped_protected.len(), 1);
         assert!(plan.actions.iter().any(|a| a.kind == RouterWriteActionKind::Disable && a.mac == "AA:AA:AA:AA:AA:03"));
@@ -432,8 +546,53 @@ mod tests {
             whitelist_rules: vec![],
             connected_devices: vec![],
         };
-        let plan = build_router_write_plan(&[], &snap, &settings, now, false);
+        let plan = build_router_write_plan(&[], &snap, &settings, &HashMap::new(), now, false);
         assert!(!plan.can_apply);
         assert!(plan.block_reason.is_some());
+    }
+
+    #[test]
+    fn detects_external_reenable_and_skips_in_write_plan() {
+        let now = Utc::now();
+        let settings = BusinessSettings::default();
+        let customers = vec![mk_customer(
+            "1",
+            "Phone Renewed John",
+            "AA:AA:AA:AA:AA:10",
+            CustomerType::Regular,
+            now - Duration::hours(4),
+        )];
+        let prev = RouterSnapshot {
+            synced_at: now - Duration::hours(5),
+            ok: true,
+            error: None,
+            apn_name: String::new(),
+            apn_rx_bytes: 0,
+            apn_tx_bytes: 0,
+            apn_total_gb: 0.0,
+            whitelist_mode: "Whitelist".into(),
+            whitelist_count: 1,
+            whitelist_rules: vec![mk_rule("AA:AA:AA:AA:AA:10", false)],
+            connected_devices: vec![],
+        };
+        let mut curr_rule = mk_rule("AA:AA:AA:AA:AA:10", true);
+        curr_rule.remark = "M-John-31Jan".into();
+        let curr = RouterSnapshot {
+            synced_at: now,
+            whitelist_rules: vec![curr_rule],
+            ..prev.clone()
+        };
+
+        let changes = detect_external_router_changes(&prev, &curr, &customers, now);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].change_kind, "re_enabled");
+
+        let mut conflict_map = HashMap::new();
+        for ch in changes {
+            conflict_map.insert(ch.mac.clone(), ch);
+        }
+        let plan = build_router_write_plan(&customers, &curr, &settings, &conflict_map, now, false);
+        assert!(plan.actions.is_empty());
+        assert_eq!(plan.skipped_conflicts.len(), 1);
     }
 }

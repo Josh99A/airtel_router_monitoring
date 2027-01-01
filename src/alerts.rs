@@ -265,7 +265,8 @@ pub async fn run_auto_expiry_sweep(state: &AppState) {
     let Ok(customers) = state.store.list_customers() else {
         return;
     };
-    let plan = build_router_write_plan(&customers, &snap, &settings, Utc::now(), true);
+    let conflicts = state.store.get_external_conflicts().unwrap_or_default();
+    let plan = build_router_write_plan(&customers, &snap, &settings, &conflicts, Utc::now(), true);
     if !plan.can_apply || plan.actions.is_empty() {
         return;
     }

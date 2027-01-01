@@ -1,8 +1,10 @@
 use crate::models::{
-    AlertRecord, AlertState, BandwidthLog, BusinessSettings, Customer, Expense, RouterSnapshot,
-    RouterWriteLogEntry, Sale,
+    AlertRecord, AlertState, BandwidthLog, BusinessSettings, CatchUpSummary, Customer, Expense,
+    ExternalConflict, RouterSnapshot, RouterWriteLogEntry, Sale,
 };
+use chrono::{DateTime, Utc};
 use redb::{Database, ReadableTable, TableDefinition};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -15,6 +17,7 @@ const SNAPSHOT_TABLE: TableDefinition<&str, &str> = TableDefinition::new("router
 const WRITE_LOGS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("router_write_logs");
 const ALERT_STATE_TABLE: TableDefinition<&str, &str> = TableDefinition::new("alert_state");
 const ALERTS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("alerts_history");
+const META_TABLE: TableDefinition<&str, &str> = TableDefinition::new("runtime_meta");
 
 #[derive(Clone)]
 pub struct Store {
@@ -35,6 +38,7 @@ impl Store {
             let _ = write_txn.open_table(WRITE_LOGS_TABLE).map_err(|e| e.to_string())?;
             let _ = write_txn.open_table(ALERT_STATE_TABLE).map_err(|e| e.to_string())?;
             let _ = write_txn.open_table(ALERTS_TABLE).map_err(|e| e.to_string())?;
+            let _ = write_txn.open_table(META_TABLE).map_err(|e| e.to_string())?;
         }
         write_txn.commit().map_err(|e| e.to_string())?;
 
@@ -291,5 +295,76 @@ impl Store {
         }
         items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         Ok(items)
+    }
+
+    /* ---------- v2.1 Heartbeat, Catch-Up & External Conflicts ---------- */
+
+    pub fn get_last_heartbeat(&self) -> Result<Option<DateTime<Utc>>, String> {
+        let read_txn = self.db.begin_read().map_err(|e| e.to_string())?;
+        let table = read_txn.open_table(META_TABLE).map_err(|e| e.to_string())?;
+        match table.get("last_heartbeat").map_err(|e| e.to_string())? {
+            Some(val) => Ok(serde_json::from_str(val.value()).ok()),
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_last_heartbeat(&self, ts: DateTime<Utc>) -> Result<(), String> {
+        let json = serde_json::to_string(&ts).map_err(|e| e.to_string())?;
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut table = write_txn.open_table(META_TABLE).map_err(|e| e.to_string())?;
+            table
+                .insert("last_heartbeat", json.as_str())
+                .map_err(|e| e.to_string())?;
+        }
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_catchup(&self) -> Result<Option<CatchUpSummary>, String> {
+        let read_txn = self.db.begin_read().map_err(|e| e.to_string())?;
+        let table = read_txn.open_table(META_TABLE).map_err(|e| e.to_string())?;
+        match table.get("catchup").map_err(|e| e.to_string())? {
+            Some(val) => Ok(Some(serde_json::from_str(val.value()).map_err(|e| e.to_string())?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_catchup(&self, summary: &CatchUpSummary) -> Result<(), String> {
+        let json = serde_json::to_string(summary).map_err(|e| e.to_string())?;
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut table = write_txn.open_table(META_TABLE).map_err(|e| e.to_string())?;
+            table
+                .insert("catchup", json.as_str())
+                .map_err(|e| e.to_string())?;
+        }
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_external_conflicts(&self) -> Result<HashMap<String, ExternalConflict>, String> {
+        let read_txn = self.db.begin_read().map_err(|e| e.to_string())?;
+        let table = read_txn.open_table(META_TABLE).map_err(|e| e.to_string())?;
+        match table.get("external_conflicts").map_err(|e| e.to_string())? {
+            Some(val) => serde_json::from_str(val.value()).map_err(|e| e.to_string()),
+            None => Ok(HashMap::new()),
+        }
+    }
+
+    pub fn save_external_conflicts(
+        &self,
+        conflicts: &HashMap<String, ExternalConflict>,
+    ) -> Result<(), String> {
+        let json = serde_json::to_string(conflicts).map_err(|e| e.to_string())?;
+        let write_txn = self.db.begin_write().map_err(|e| e.to_string())?;
+        {
+            let mut table = write_txn.open_table(META_TABLE).map_err(|e| e.to_string())?;
+            table
+                .insert("external_conflicts", json.as_str())
+                .map_err(|e| e.to_string())?;
+        }
+        write_txn.commit().map_err(|e| e.to_string())?;
+        Ok(())
     }
 }

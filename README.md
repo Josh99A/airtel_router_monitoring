@@ -37,6 +37,16 @@ A lightweight, single-binary Rust web application for managing a time-limited Wi
    ```
 3. Open **http://127.0.0.1:3000** in your browser.
 4. **Stopping / Restarting cleanly:** Press **`Ctrl + C`** in PowerShell so `wifi_manager.redb` flushes cleanly before exiting.
+5. **Auto-Start on Windows Login (Optional):**
+   ```powershell
+   .\scripts\install-autostart.ps1
+   ```
+   *(Remove anytime with `.\scripts\remove-autostart.ps1`.)*
+
+### Intermittent-PC Safeguards (When Your PC Isn't On 24/7)
+- **Wake-Up Catch-Up Sync:** Whenever your PC boots or wakes after being offline for 15+ minutes, the app runs one safe read-only router sync and displays a Catch-Up banner listing expired packages and any manual router edits made while away.
+- **External-Change Conflict Guard:** If you manually re-enable a customer or update their `Remark` on `192.168.1.1` from your phone while the PC is off, the app detects the edit on wake and **shields that MAC from auto-disable/delete** until you renew them in the DB or dismiss the conflict.
+- **5-Minute Freshness Lock:** Snapshots older than 5 minutes are flagged as stale, and **Apply Selected** automatically re-syncs the router first (aborting if unexpected external edits are detected).
 
 ### Running on Another Windows PC
 The release build compiles to a single standalone `.exe` (~3.2 MB) with no runtime dependencies. Copy just three files into a folder on the other PC:

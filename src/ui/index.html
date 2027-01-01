@@ -530,6 +530,7 @@
       </header>
 
       <main class="content">
+        <div id="catchup-banner" class="callout info" style="display:none;"></div>
         <div id="lan-warn-banner" class="callout warn" style="display:none;">
           <div class="callout-head">LAN access is open without a password</div>
           <div class="muted" style="font-size:12.5px;margin-top:2px;">Your Wi-Fi customers share this local network. Add <code>DASHBOARD_PASS=yourpin</code> to <code>.env</code> and restart the server to lock access.</div>
@@ -1310,8 +1311,8 @@
         sbStatus.textContent = 'Sync not configured';
         sbMeta.textContent = 'Set ROUTER_PASS in .env';
       } else if (router_snapshot && router_snapshot.ok) {
-        sbDot.className = 'dot ok';
-        sbStatus.textContent = 'ZLT X17U synced';
+        sbDot.className = STATE.snapshot_is_stale ? 'dot warn' : 'dot ok';
+        sbStatus.textContent = STATE.snapshot_is_stale ? 'Snapshot stale' : 'ZLT X17U synced';
         sbMeta.textContent = fmtDate(router_snapshot.synced_at);
       } else if (router_snapshot && !router_snapshot.ok) {
         sbDot.className = 'dot danger';
@@ -1333,7 +1334,7 @@
       }
 
       const routerBadge = document.getElementById('nav-badge-router');
-      const planCount = STATE.write_plan?.actions?.length || 0;
+      const planCount = (STATE.write_plan?.actions?.length || 0) + (STATE.external_conflicts?.length || 0);
       if (planCount > 0) {
         routerBadge.textContent = String(planCount);
         routerBadge.className = 'nav-count alert';
@@ -1399,11 +1400,60 @@
       document.getElementById('m-gb-sub').textContent =
         `Pace target: ${kpis.expected_pace_gb.toFixed(0)} GB of ${kpis.target_budget_gb.toFixed(0)} GB`;
 
+      renderCatchupBanner();
       renderCustomers();
       renderRouterAudit();
       renderFinance();
       renderAlertsTable();
       if (!window.__settingsDirty) renderSettingsForm();
+    }
+
+    function fmtOfflineDuration(mins) {
+      const h = Math.floor(mins / 60), m = mins % 60;
+      return h > 0 ? `${h}h ${m}m` : `${m}m`;
+    }
+
+    function renderCatchupBanner() {
+      const el = document.getElementById('catchup-banner');
+      const cu = STATE.catchup;
+      if (!cu || cu.dismissed) {
+        el.style.display = 'none';
+        return;
+      }
+      const expN = cu.expired_while_away?.length || 0;
+      const extN = cu.external_changes?.length || 0;
+      el.className = extN > 0 ? 'callout warn' : 'callout info';
+      el.style.display = 'block';
+      el.innerHTML = `
+        <div class="callout-head">
+          <span>Welcome back · PC was offline for ${esc(fmtOfflineDuration(cu.offline_minutes))}</span>
+          <div style="display:flex;gap:6px;">
+            <button class="xs" onclick="switchView('router')">Review Router Audit</button>
+            <button class="xs ghost" onclick="dismissCatchup()">Dismiss</button>
+          </div>
+        </div>
+        <div class="muted" style="font-size:12.5px;margin-top:4px;">
+          Auto-synced router read-only on wake: <b>${expN}</b> package(s) expired while away · <b>${extN}</b> manual router change(s) detected.
+          ${expN ? `<div style="margin-top:3px;">Expired while away: ${esc(cu.expired_while_away.slice(0, 6).join(', '))}${expN > 6 ? '…' : ''}</div>` : ''}
+        </div>`;
+    }
+
+    async function dismissCatchup() {
+      try {
+        await api('/api/catchup/dismiss', { method: 'POST' });
+        await loadDashboard();
+      } catch (e) { toast('Error: ' + e.message); }
+    }
+
+    async function dismissConflict(mac) {
+      try {
+        await api('/api/router/conflicts/dismiss', {
+          method: 'POST',
+          body: JSON.stringify({ mac }),
+        });
+        toast(mac === '*' ? 'All conflicts dismissed' : `Conflict dismissed for ${mac}`);
+        await loadDashboard();
+      } catch (e) { toast('Error: ' + e.message); }
     }
 
     function renderCustomers() {
@@ -1511,14 +1561,15 @@
         return;
       }
 
-      banner.className = 'callout ok';
+      banner.className = STATE.snapshot_is_stale ? 'callout warn' : 'callout ok';
+      const staleNote = STATE.snapshot_is_stale ? ' · <b>Stale (&gt;5m old — auto-refreshes before write)</b>' : '';
       banner.innerHTML = `<div class="callout-head">
-          <span>ZLT X17U synced · ${fmtDate(snap.synced_at)}</span>
+          <span>ZLT X17U synced · ${fmtDate(snap.synced_at)}${staleNote}</span>
           <span class="mono" style="font-weight:500;">${esc(snap.whitelist_mode)} · ${snap.whitelist_count}/32 slots · ${snap.apn_total_gb.toFixed(2)} GB APN total</span>
         </div>`;
 
       // Render Dry-Run Sync Plan
-      if (plan && (plan.actions.length > 0 || !plan.can_apply || plan.blocked_by_slot_cap.length > 0 || plan.skipped_protected.length > 0)) {
+      if (plan && (plan.actions.length > 0 || !plan.can_apply || plan.blocked_by_slot_cap.length > 0 || plan.skipped_protected.length > 0 || (plan.skipped_conflicts && plan.skipped_conflicts.length > 0))) {
         wpPanel.style.display = 'block';
         document.getElementById('wp-slot-delta').textContent = `${plan.current_slots} -> ${plan.projected_slots} / ${plan.slot_limit} slots`;
         document.getElementById('wp-auto-pill').textContent = STATE.settings.auto_expiry_enabled
@@ -1528,6 +1579,9 @@
         let notices = '';
         if (!plan.can_apply && plan.block_reason) {
           notices += `<div class="callout danger" style="margin-bottom:8px;">${esc(plan.block_reason)}</div>`;
+        }
+        if (plan.skipped_conflicts && plan.skipped_conflicts.length) {
+          notices += `<div class="callout warn" style="margin-bottom:8px;"><b>Conflict guard held back ${plan.skipped_conflicts.length} device(s):</b> ${esc(plan.skipped_conflicts.join('; '))}. Renew in DB or dismiss conflict below.</div>`;
         }
         if (plan.blocked_by_slot_cap.length) {
           notices += `<div class="callout warn" style="margin-bottom:8px;"><b>32-slot cap reached:</b> Could not fit ${esc(plan.blocked_by_slot_cap.join(', '))}. Delete an untracked or old slot on the router first.</div>`;
@@ -1558,8 +1612,26 @@
         wpPanel.style.display = 'none';
       }
 
-      // Untracked router slots callout (DB-only guard reminder)
+      // External router conflicts + untracked router slots callouts
       let html = '';
+      const conflicts = STATE.external_conflicts || [];
+      if (conflicts.length) {
+        html += `<div class="callout danger"><div class="callout-head">
+            <span>Manual router edits detected while PC was offline (${conflicts.length})</span>
+            <button class="xs ghost" onclick="dismissConflict('*')">Dismiss All</button>
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:3px;">These devices are shielded from auto-disable/delete so you never accidentally disconnect a customer you renewed on your phone.</div>
+          <ul class="callout-list">` +
+          conflicts.map(c => {
+            const actionBtn = c.customer_id
+              ? `<button class="xs" onclick="openRenewDrawer('${esc(c.customer_id)}')">Renew in DB</button>`
+              : '';
+            return `<li>
+              <span><b>${esc(c.customer_name || 'Untracked device')}</b> <span class="mono muted">${esc(c.mac)}</span> · <span class="muted">${esc(c.previous_summary)} -> ${esc(c.current_summary)}</span></span>
+              <span style="display:flex;gap:6px;">${actionBtn}<button class="xs ghost" onclick="dismissConflict('${esc(c.mac)}')">Dismiss</button></span>
+            </li>`;
+          }).join('') + `</ul></div>`;
+      }
       if (audit && audit.unknown_router_slots.length) {
         html += `<div class="callout warn"><div class="callout-head">Untracked router slots (${audit.unknown_router_slots.length})</div>
           <div class="muted" style="font-size:12.5px;margin-top:3px;">Automation never deletes untracked slots. Click <b>Import</b> for real customers, <b>Protect</b> for your own devices, or delete unused entries inside 192.168.1.1.</div></div>`;

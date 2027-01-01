@@ -5,10 +5,11 @@ use crate::auth::{
 };
 use crate::db::Store;
 use crate::models::{
-    normalize_mac, AlertRecord, BandwidthLog, BusinessSettings, Customer, CustomerType, Expense,
-    RouterSnapshot, RouterWriteAction, RouterWriteLogEntry, RouterWritePlan, Sale, WhitelistAudit,
+    normalize_mac, AlertRecord, BandwidthLog, BusinessSettings, CatchUpSummary, Customer,
+    CustomerType, Expense, ExternalConflict, RouterSnapshot, RouterWriteAction,
+    RouterWriteLogEntry, RouterWritePlan, Sale, WhitelistAudit,
 };
-use crate::planner::build_router_write_plan;
+use crate::planner::{build_router_write_plan, detect_external_router_changes};
 use crate::router_zlt::{RouterConfig, ZltClient};
 use axum::{
     extract::{Path, State},
@@ -80,6 +81,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/router/sync", post(trigger_router_sync))
         .route("/api/router/apply", post(apply_router_plan))
         .route("/api/router/auto-sync", put(set_auto_sync))
+        .route("/api/router/conflicts/dismiss", post(dismiss_conflict))
+        .route("/api/catchup/dismiss", post(dismiss_catchup))
         .route("/api/alerts/test", post(send_test_alert))
         .route("/api/export/json", get(export_json))
         .route("/api/export/sales.csv", get(export_sales_csv))
@@ -219,10 +222,14 @@ struct DashboardResponse {
     expenses: Vec<Expense>,
     bandwidth_logs: Vec<BandwidthLog>,
     router_snapshot: Option<RouterSnapshot>,
+    snapshot_age_secs: Option<i64>,
+    snapshot_is_stale: bool,
     whitelist_audit: Option<WhitelistAudit>,
     write_plan: Option<RouterWritePlan>,
     write_logs: Vec<RouterWriteLogEntry>,
     alerts: Vec<AlertRecord>,
+    catchup: Option<CatchUpSummary>,
+    external_conflicts: Vec<ExternalConflict>,
 }
 
 #[derive(Serialize)]
@@ -291,6 +298,14 @@ async fn get_dashboard(
     let router_snapshot = state.store.get_router_snapshot().map_err(internal_err)?;
     let write_logs = state.store.list_write_logs().map_err(internal_err)?;
     let alerts = state.store.list_alerts().map_err(internal_err)?;
+    let catchup = state
+        .store
+        .get_catchup()
+        .map_err(internal_err)?
+        .filter(|c| !c.dismissed);
+    let conflict_map = state.store.get_external_conflicts().map_err(internal_err)?;
+    let mut external_conflicts: Vec<ExternalConflict> = conflict_map.values().cloned().collect();
+    external_conflicts.sort_by(|a, b| b.detected_at.cmp(&a.detected_at));
 
     let mut active_customers = 0usize;
     let mut expiring_soon = 0usize;
@@ -381,7 +396,13 @@ async fn get_dashboard(
 
     let write_plan = router_snapshot
         .as_ref()
-        .map(|s| build_router_write_plan(&customers, s, &settings, now, false));
+        .map(|s| build_router_write_plan(&customers, s, &settings, &conflict_map, now, false));
+
+    let snapshot_age_secs = router_snapshot
+        .as_ref()
+        .filter(|s| s.ok)
+        .map(|s| (now - s.synced_at).num_seconds().max(0));
+    let snapshot_is_stale = snapshot_age_secs.map(|s| s > 300).unwrap_or(false);
 
     let router_slots_used = router_snapshot
         .as_ref()
@@ -423,10 +444,14 @@ async fn get_dashboard(
         expenses,
         bandwidth_logs: bandwidth_logs.into_iter().take(60).collect(),
         router_snapshot,
+        snapshot_age_secs,
+        snapshot_is_stale,
         whitelist_audit,
         write_plan,
         write_logs: write_logs.into_iter().take(30).collect(),
         alerts: alerts.into_iter().take(30).collect(),
+        catchup,
+        external_conflicts,
     }))
 }
 
@@ -518,6 +543,7 @@ async fn create_customer(
     }
 
     state.store.upsert_customer(&customer).map_err(internal_err)?;
+    clear_conflict_for_mac(&state.store, &customer.mac);
     state.notify("customers");
     Ok(Json(customer))
 }
@@ -545,6 +571,7 @@ async fn update_customer(
         existing.expires_at = Some(exp);
     }
     state.store.upsert_customer(&existing).map_err(internal_err)?;
+    clear_conflict_for_mac(&state.store, &existing.mac);
     state.notify("customers");
     Ok(Json(existing))
 }
@@ -628,6 +655,7 @@ async fn record_sale(
 
     state.store.upsert_customer(&customer).map_err(internal_err)?;
     state.store.add_sale(&sale).map_err(internal_err)?;
+    clear_conflict_for_mac(&state.store, &customer.mac);
     state.notify("sales");
     Ok(Json(sale))
 }
@@ -790,10 +818,45 @@ async fn set_auto_sync(
     Ok(Json(serde_json::json!({ "interval_secs": req.interval_secs })))
 }
 
-pub async fn run_router_sync(state: &AppState) -> Result<RouterSnapshot, String> {
+fn clear_conflict_for_mac(store: &Store, mac: &str) {
+    let norm = normalize_mac(mac);
+    if norm.is_empty() {
+        return;
+    }
+    if let Ok(mut map) = store.get_external_conflicts() {
+        if map.remove(&norm).is_some() {
+            let _ = store.save_external_conflicts(&map);
+        }
+    }
+}
+
+pub async fn run_router_sync_with_changes(
+    state: &AppState,
+) -> Result<(RouterSnapshot, Vec<ExternalConflict>), String> {
     let _guard = state.sync_lock.lock().await;
+    let prev_snap = state.store.get_router_snapshot().ok().flatten();
+    let customers = state.store.list_customers().unwrap_or_default();
+
     let client = ZltClient::new(state.router_cfg.clone())?;
     let snap = client.fetch_read_only_snapshot().await;
+
+    let mut detected_changes = Vec::new();
+    if snap.ok {
+        if let Some(prev) = prev_snap.as_ref().filter(|p| p.ok) {
+            detected_changes = detect_external_router_changes(prev, &snap, &customers, snap.synced_at);
+            if !detected_changes.is_empty() {
+                let mut conflicts = state.store.get_external_conflicts().unwrap_or_default();
+                for ch in &detected_changes {
+                    // Only block writes on MACs that were re-enabled, remark-edited, or added externally
+                    if ch.change_kind != "removed_externally" {
+                        conflicts.insert(ch.mac.clone(), ch.clone());
+                    }
+                }
+                let _ = state.store.save_external_conflicts(&conflicts);
+            }
+        }
+    }
+
     state.store.save_router_snapshot(&snap)?;
 
     if snap.ok && snap.apn_total_gb > 0.0 {
@@ -814,7 +877,96 @@ pub async fn run_router_sync(state: &AppState) -> Result<RouterSnapshot, String>
     }
 
     state.notify("router");
+    Ok((snap, detected_changes))
+}
+
+pub async fn run_router_sync(state: &AppState) -> Result<RouterSnapshot, String> {
+    let (snap, _) = run_router_sync_with_changes(state).await?;
     Ok(snap)
+}
+
+/// Detects PC shutdown or sleep gaps (>= 15 minutes), performs one safe read-only router sync,
+/// and prepares a Catch-Up banner summarizing expiries and external router changes while away.
+pub async fn check_wakeup_catchup(state: &AppState) -> bool {
+    let now = Utc::now();
+    let prev_hb = state.store.get_last_heartbeat().ok().flatten();
+    let _ = state.store.save_last_heartbeat(now);
+
+    let Some(last_seen) = prev_hb else {
+        return false;
+    };
+    let offline_mins = (now - last_seen).num_minutes();
+    if offline_mins < 15 {
+        return false;
+    }
+
+    let customers = state.store.list_customers().unwrap_or_default();
+    let expired_while_away: Vec<String> = customers
+        .iter()
+        .filter(|c| {
+            c.expires_at
+                .map(|e| e > last_seen && e <= now)
+                .unwrap_or(false)
+        })
+        .map(|c| format!("{} ({})", c.name, c.mac))
+        .collect();
+
+    let external_changes = if state.router_cfg.is_configured() {
+        match run_router_sync_with_changes(state).await {
+            Ok((_, changes)) => changes,
+            Err(_) => vec![],
+        }
+    } else {
+        vec![]
+    };
+
+    if !expired_while_away.is_empty() || !external_changes.is_empty() || offline_mins >= 30 {
+        let summary = CatchUpSummary {
+            woke_at: now,
+            last_seen_at: last_seen,
+            offline_minutes: offline_mins,
+            expired_while_away,
+            external_changes,
+            dismissed: false,
+        };
+        let _ = state.store.save_catchup(&summary);
+        state.notify("catchup");
+    }
+    true
+}
+
+#[derive(Deserialize)]
+struct DismissConflictReq {
+    mac: String,
+}
+
+async fn dismiss_conflict(
+    State(state): State<AppState>,
+    Json(req): Json<DismissConflictReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let mut map = state.store.get_external_conflicts().map_err(internal_err)?;
+    if req.mac.trim() == "*" {
+        map.clear();
+    } else {
+        map.remove(&normalize_mac(&req.mac));
+    }
+    state
+        .store
+        .save_external_conflicts(&map)
+        .map_err(internal_err)?;
+    state.notify("router");
+    Ok(Json(serde_json::json!({ "ok": true, "remaining": map.len() })))
+}
+
+async fn dismiss_catchup(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if let Some(mut c) = state.store.get_catchup().map_err(internal_err)? {
+        c.dismissed = true;
+        state.store.save_catchup(&c).map_err(internal_err)?;
+    }
+    state.notify("catchup");
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 async fn trigger_router_sync(
@@ -903,13 +1055,42 @@ async fn apply_router_plan(
     }
     let settings = state.store.get_settings().map_err(internal_err)?;
     let customers = state.store.list_customers().map_err(internal_err)?;
-    let snap = state
+    let mut snap = state
         .store
         .get_router_snapshot()
         .map_err(internal_err)?
         .ok_or_else(|| bad_request("Sync the router first before applying writes."))?;
 
-    let plan = build_router_write_plan(&customers, &snap, &settings, Utc::now(), false);
+    // Freshness Lock: if cached snapshot is > 5 minutes old, re-sync live first so we never apply a stale plan!
+    let age_secs = (Utc::now() - snap.synced_at).num_seconds();
+    if !snap.ok || age_secs > 300 {
+        let (fresh_snap, new_changes) = run_router_sync_with_changes(&state)
+            .await
+            .map_err(internal_err)?;
+        if !fresh_snap.ok {
+            return Err(bad_request(
+                fresh_snap
+                    .error
+                    .as_deref()
+                    .unwrap_or("Fresh pre-write sync failed"),
+            ));
+        }
+        if !new_changes.is_empty() {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "error": format!(
+                        "Router changed externally while your snapshot was stale ({} change(s) detected). Review the refreshed Dry-Run Plan before applying.",
+                        new_changes.len()
+                    )
+                })),
+            ));
+        }
+        snap = fresh_snap;
+    }
+
+    let conflicts = state.store.get_external_conflicts().map_err(internal_err)?;
+    let plan = build_router_write_plan(&customers, &snap, &settings, &conflicts, Utc::now(), false);
     if !plan.can_apply {
         return Err(bad_request(
             plan.block_reason

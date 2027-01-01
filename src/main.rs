@@ -8,7 +8,7 @@ mod planner;
 mod router_zlt;
 
 use alerts::{evaluate_alerts_tick, run_auto_expiry_sweep, TelegramConfig};
-use api::{build_router, run_router_sync, AppState};
+use api::{build_router, check_wakeup_catchup, run_router_sync, AppState};
 use auth::AuthManager;
 use db::Store;
 use router_zlt::RouterConfig;
@@ -107,14 +107,28 @@ async fn main() {
         });
     }
 
-    // 2. Alerts & Batched Auto-Expiry background loop (checks every 60s)
+    // 2. Wake-up Catch-Up, Alerts & Batched Auto-Expiry background loop (checks every 60s)
     {
         let alert_state = state.clone();
         tokio::spawn(async move {
+            // Check immediately on boot if PC was offline >= 15 mins (runs 1 safe read-only sync)
+            let woke_on_boot = check_wakeup_catchup(&alert_state).await;
+            if woke_on_boot {
+                info!("Startup catch-up check completed after offline period");
+            }
+
             let mut ticker = tokio::time::interval(Duration::from_secs(60));
             let mut last_expiry_sweep = Instant::now();
             loop {
                 ticker.tick().await;
+
+                // Also detect sleep/hibernate gaps while process stayed open
+                if check_wakeup_catchup(&alert_state).await {
+                    info!("Wake-from-sleep catch-up sync completed — delaying auto-expiry one full cycle");
+                    last_expiry_sweep = Instant::now();
+                    continue;
+                }
+
                 evaluate_alerts_tick(&alert_state).await;
 
                 if let Ok(settings) = alert_state.store.get_settings() {
